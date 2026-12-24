@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>_toSafeError.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#askCheck">askCheck</a></li><li><a href="global.html#bodyLimits">bodyLimits</a></li><li><a href="global.html#buildRoute">buildRoute</a></li><li><a href="global.html#countHeader">countHeader</a></li><li><a href="global.html#createServGate">createServGate</a></li><li><a href="global.html#failKinds">failKinds</a></li><li><a href="global.html#failOfStatus">failOfStatus</a></li><li><a href="global.html#genBodyTimer">genBodyTimer</a></li><li><a href="global.html#genFailMaker">genFailMaker</a></li><li><a href="global.html#genGate">genGate</a></li><li><a href="global.html#genGuard">genGuard</a></li><li><a href="global.html#genOutlet">genOutlet</a></li><li><a href="global.html#genReply">genReply</a></li><li><a href="global.html#genReport">genReport</a></li><li><a href="global.html#genStateOf">genStateOf</a></li><li><a href="global.html#guardInputFun">guardInputFun</a></li><li><a href="global.html#guardRouteFun">guardRouteFun</a></li><li><a href="global.html#hasUnknownKey">hasUnknownKey</a></li><li><a href="global.html#isBadPreflight">isBadPreflight</a></li><li><a href="global.html#isHostRefused">isHostRefused</a></li><li><a href="global.html#isNoPath">isNoPath</a></li><li><a href="global.html#isOrigin">isOrigin</a></li><li><a href="global.html#isOtherTarget">isOtherTarget</a></li><li><a href="global.html#isOver">isOver</a></li><li><a href="global.html#isSpecial">isSpecial</a></li><li><a href="global.html#judgeSource">judgeSource</a></li><li><a href="global.html#judgeStreamBody">judgeStreamBody</a></li><li><a href="global.html#nameRoute">nameRoute</a></li><li><a href="global.html#normHost">normHost</a></li><li><a href="global.html#parseHost">parseHost</a></li><li><a href="global.html#readAttachArgs">readAttachArgs</a></li><li><a href="global.html#readBoom">readBoom</a></li><li><a href="global.html#readGateOpt">readGateOpt</a></li><li><a href="global.html#readRouteDefs">readRouteDefs</a></li><li><a href="global.html#readToken">readToken</a></li><li><a href="global.html#textVhost">textVhost</a></li><li><a href="global.html#toHapiError">toHapiError</a></li><li><a href="global.html#toSafeError">toSafeError</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">_toSafeError.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>//SOURCES, hapi所驗證之輸入
+let SOURCES = ['headers', 'params', 'query', 'payload', 'state']
+
+
+//read, 執行fun取值, 拋錯或不是字串者為空字串
+let read = (fun) => {
+    try {
+        let v = fun()
+        return typeof v === 'string' ? v : ''
+    }
+    catch (err) {
+        return ''
+    }
+}
+
+
+/**
+ * 由4xx之例外建立可交給紀錄之錯誤物件: 只含已知不帶請求內容之欄位name、message、code與stack
+ *
+ * hapi與其解析器於例外上另附請求之內容(cookie之header、states、data, 網址之input, 本體之raw, 驗證錯誤之details等), 種類隨版本而異, 故不逐一刪除, 而是只取上列四項
+ *
+ * @param {*} err 輸入例外物件
+ * @returns {Error} 回傳新建之錯誤物件
+ */
+function toSafeError(err) {
+    let message = read(() => err.message)
+    let name = read(() => err.name)
+    name = /^\w{1,64}$/.test(name) ? name : 'Error'
+
+    //code, 只取錯誤代碼之寫法(如ERR_INVALID_URL)
+    let code = read(() => err.code)
+
+    //frames, 呼叫位置; stack之首段為建立當時之訊息, 與現在之訊息不同者不取
+    let head = `${name}: ${message}\n`
+    let stack = read(() => err.stack)
+    let frames = stack.startsWith(head) ? stack.slice(head.length).split('\n').filter((v) => /^ {4}at /.test(v)) : []
+
+    //source, 驗證輸入之錯誤(含failAction所得者), 其message可能含輸入之值, 改用hapi之固定文字
+    let source = read(() => err.output.payload.validation.source)
+    let text = SOURCES.includes(source) ? `Invalid request ${source} input` : message
+
+    let r = new Error(text)
+    r.stack = [`${name}: ${text}`, ...frames].join('\n')
+    Object.defineProperty(r, 'name', { value: name, configurable: true, writable: true })
+    if (/^[A-Z][A-Z0-9_]{0,63}$/.test(code)) {
+        r.code = code
+    }
+    return r
+}
+
+
+export default toSafeError
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 17:54:33 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

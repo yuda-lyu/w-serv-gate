@@ -1,0 +1,38 @@
+{
+  "name": "w-serv-gate",
+  "version": "1.0.1",
+  "description": "為hapi伺服器之路由提供驗證、授權、來源檢查與統一錯誤回覆之關卡",
+  "main": "dist/w-serv-gate.umd.js",
+  "dependencies": {
+    "wsemi": "^1.9.125"
+  },
+  "devDependencies": {
+    "@hapi/boom": "^10.0.1",
+    "@hapi/hapi": "^21.4.14",
+    "@hapi/inert": "^7.1.3",
+    "w-package-tools": "^1.1.42",
+    "w-playwright": "^1.0.17"
+  },
+  "scripts": {
+    "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",
+    "deploy": "gh-pages -d docs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/yuda-lyu/w-serv-gate.git"
+  },
+  "keywords": [
+    "hapi",
+    "authentication",
+    "authorization",
+    "access-control",
+    "cors",
+    "error-handling",
+    "routes",
+    "身分驗證",
+    "權限",
+    "關卡"
+  ],
+  "author": "yuda-lyu(semisphere)",
+  "license": "MIT"
+}
