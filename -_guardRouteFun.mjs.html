@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#askCheck">askCheck</a></li><li><a href="global.html#bodyLimits">bodyLimits</a></li><li><a href="global.html#buildRoute">buildRoute</a></li><li><a href="global.html#countHeader">countHeader</a></li><li><a href="global.html#createServGate">createServGate</a></li><li><a href="global.html#failKinds">failKinds</a></li><li><a href="global.html#failOfStatus">failOfStatus</a></li><li><a href="global.html#genBodyTimer">genBodyTimer</a></li><li><a href="global.html#genFailMaker">genFailMaker</a></li><li><a href="global.html#genGate">genGate</a></li><li><a href="global.html#genGuard">genGuard</a></li><li><a href="global.html#genOutlet">genOutlet</a></li><li><a href="global.html#genReply">genReply</a></li><li><a href="global.html#genReport">genReport</a></li><li><a href="global.html#genStateOf">genStateOf</a></li><li><a href="global.html#guardInputFun">guardInputFun</a></li><li><a href="global.html#guardRouteFun">guardRouteFun</a></li><li><a href="global.html#hasUnknownKey">hasUnknownKey</a></li><li><a href="global.html#isBadPreflight">isBadPreflight</a></li><li><a href="global.html#isHostRefused">isHostRefused</a></li><li><a href="global.html#isNoPath">isNoPath</a></li><li><a href="global.html#isOrigin">isOrigin</a></li><li><a href="global.html#isOtherTarget">isOtherTarget</a></li><li><a href="global.html#isOver">isOver</a></li><li><a href="global.html#isSpecial">isSpecial</a></li><li><a href="global.html#judgeSource">judgeSource</a></li><li><a href="global.html#judgeStreamBody">judgeStreamBody</a></li><li><a href="global.html#nameRoute">nameRoute</a></li><li><a href="global.html#normHost">normHost</a></li><li><a href="global.html#parseHost">parseHost</a></li><li><a href="global.html#readAttachArgs">readAttachArgs</a></li><li><a href="global.html#readBoom">readBoom</a></li><li><a href="global.html#readGateOpt">readGateOpt</a></li><li><a href="global.html#readRouteDefs">readRouteDefs</a></li><li><a href="global.html#readToken">readToken</a></li><li><a href="global.html#textVhost">textVhost</a></li><li><a href="global.html#toHapiError">toHapiError</a></li><li><a href="global.html#toSafeError">toSafeError</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#askCheck">askCheck</a></li><li><a href="global.html#bodyLimits">bodyLimits</a></li><li><a href="global.html#buildRoute">buildRoute</a></li><li><a href="global.html#countHeader">countHeader</a></li><li><a href="global.html#createServGate">createServGate</a></li><li><a href="global.html#failKinds">failKinds</a></li><li><a href="global.html#failOfStatus">failOfStatus</a></li><li><a href="global.html#genBodyTimer">genBodyTimer</a></li><li><a href="global.html#genFailMaker">genFailMaker</a></li><li><a href="global.html#genGate">genGate</a></li><li><a href="global.html#genGuard">genGuard</a></li><li><a href="global.html#genOutlet">genOutlet</a></li><li><a href="global.html#genReply">genReply</a></li><li><a href="global.html#genReport">genReport</a></li><li><a href="global.html#genStateOf">genStateOf</a></li><li><a href="global.html#guardInputFun">guardInputFun</a></li><li><a href="global.html#guardRouteFun">guardRouteFun</a></li><li><a href="global.html#hasUnknownKey">hasUnknownKey</a></li><li><a href="global.html#holdBody">holdBody</a></li><li><a href="global.html#holdStream">holdStream</a></li><li><a href="global.html#isBadPreflight">isBadPreflight</a></li><li><a href="global.html#isHostRefused">isHostRefused</a></li><li><a href="global.html#isNoPath">isNoPath</a></li><li><a href="global.html#isOrigin">isOrigin</a></li><li><a href="global.html#isOtherTarget">isOtherTarget</a></li><li><a href="global.html#isOver">isOver</a></li><li><a href="global.html#isSpecial">isSpecial</a></li><li><a href="global.html#judgeSource">judgeSource</a></li><li><a href="global.html#judgeStreamBody">judgeStreamBody</a></li><li><a href="global.html#keepClose">keepClose</a></li><li><a href="global.html#keepReply">keepReply</a></li><li><a href="global.html#nameRoute">nameRoute</a></li><li><a href="global.html#normHost">normHost</a></li><li><a href="global.html#parseHost">parseHost</a></li><li><a href="global.html#readAttachArgs">readAttachArgs</a></li><li><a href="global.html#readBoom">readBoom</a></li><li><a href="global.html#readGateOpt">readGateOpt</a></li><li><a href="global.html#readRouteDefs">readRouteDefs</a></li><li><a href="global.html#readToken">readToken</a></li><li><a href="global.html#textVhost">textVhost</a></li><li><a href="global.html#toHapiError">toHapiError</a></li><li><a href="global.html#toSafeError">toSafeError</a></li></ul>
     
 </nav>
 
@@ -46,13 +46,14 @@
     <section>
         <article>
             <pre class="prettyprint source linenums"><code>import isfun from 'wsemi/src/isfun.mjs'
+import holdStream from './_holdStream.mjs'
 import toHapiError from './_toHapiError.mjs'
 
 
 /**
  * 將使用端之路由函數(處理函數、pre、ext、failAction)外包一層, 使其任何結果皆能得到回覆
  *
- * 拋錯、回傳Error、回傳h.continue以外之Symbol三者皆為失敗: hapi收到h.abandon不會回覆而使請求懸置, 本套件不提供自行接手連線之用法
+ * 拋錯、回傳Error、回傳h.continue以外之Symbol、回傳無法讀取pipe之物件皆為失敗: hapi收到h.abandon不會回覆而使請求懸置, 本套件不提供自行接手連線之用法
  *
  * @param {*} fun 輸入函數; 非函數者(如物件形式之處理函數、'error'等字串)原樣回傳
  * @param {Function} onFail 輸入失敗時之處置函數(req, h, err), err已轉為hapi能處理者, 其回傳值或所拋之例外即為外包後函數之結果
@@ -72,6 +73,8 @@ function guardRouteFun(fun, onFail) {
             if (typeof r === 'symbol' &amp;&amp; r !== h.continue) {
                 throw new Error('a route function must not return a symbol other than h.continue')
             }
+            isfun(r?.pipe) //hapi亦讀取此鍵, 讀取即拋錯者視為失敗; 其他鍵不在此讀
+            holdStream(r)
             return r
         }
         catch (err) {
@@ -96,7 +99,7 @@ export default guardRouteFun
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Thu Dec 24 2026 17:54:33 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 26 2026 06:16:20 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
