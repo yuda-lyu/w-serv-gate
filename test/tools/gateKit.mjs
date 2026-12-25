@@ -73,11 +73,16 @@ export let call = (port, method, path, { headers = {}, body, ms = 8000, partial 
 })
 
 
-//rawCall, 以原始文字送出一個HTTP/1.1或1.0請求(node之用戶端會自行補上或改寫標頭); lines為請求行與各標頭, 本函數另加Connection: close
-export let rawCall = (port, lines, body = '') => new Promise((resolve, reject) => {
+//rawCall, 以原始文字送出一個HTTP/1.1或1.0請求(node之用戶端會自行補上或改寫標頭); lines為請求行與各標頭, 沒有Connection者另加Connection: close; 伺服器關閉連線後才回傳
+//more為promise, 完成時送出其值(文字), 接在body之後
+export let rawCall = (port, lines, body = '', more = null) => new Promise((resolve, reject) => {
     let text = ''
-    let sock = net.connect(port, '127.0.0.1', () => sock.write([...lines, 'Connection: close', '', body].join('\r\n')))
+    let last = lines.some((v) => /^connection:/i.test(v)) ? [] : ['Connection: close']
+    let sock = net.connect(port, '127.0.0.1', () => sock.write([...lines, ...last, '', body].join('\r\n')))
     let timer = setTimeout(() => sock.destroy(new Error('no reply in time')), 8000)
+    if (more !== null) {
+        more.then((v) => sock.write(v))
+    }
     sock.on('data', (d) => {
         text += d
     })

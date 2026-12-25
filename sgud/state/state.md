@@ -13,28 +13,30 @@
 | Host、Origin、CORS、預檢、請求目標不含路徑 | 已完成 | R10 | `api-source`、`e2e-origin` |
 | 收本體之時限與串流路由之標頭檢查 | 已完成 | R4、R9 | `api-body`、`api-limits` |
 | 失敗之固定回覆、`genFail`、`toReply` | 已完成 | R5、R6 | `api-handler`、`api-reply` |
-| 使用端函數之外包 | 已完成 | R6 | `api-handler` |
+| 使用端函數之外包(含回傳值無法讀取 `pipe` 或 `then` 者) | 已完成 | R6 | `api-handler` |
+| 已交出之回覆不再更換(請求本體之後還有不合語法之內容者,回 400 而服務照常) | 已完成 | R17 | `api-early` |
+| 例外之 `connection` 標頭恰為 `close` 者,HTTP/1.1 之回覆保留之 | 已完成 | R5 | `api-early`、`api-handler` |
+| 接收本體之串流與使用端函數所給之串流恆有 `error` 之監聽;只有作為回覆者,其 `error` 值才經轉換 | 已完成 | R18 | `api-early`、`api-reply` |
+| 自建模式之使用端以 `attach` 後註冊之 `onRequest` 給串流者,送到一半出錯或提早關閉即中斷並記錄 | 已完成 | R5 | `api-early` |
 | 紀錄、`resultOf`、`table`、`tokenOf` | 已完成 | R3、R11 | `api-log`、`unit-safeError`、`api-routes`、`api-checks` |
 | 打包檔 | 建置腳本已完成;`dist/` 早於 `src` 之後續修正,發布時重建 | R13 | `unit-dist` |
 | README 之範例 | 已完成 | R14 | `api-readme` |
 
 ## 已知缺口與待辦
 
-- 已知而未處理,皆為回覆交出後 hapi 又以另一個回覆取代 `req.response` 之情形:請求端與伺服器端之結果不受影響,只有 `resultOf` 之 `status` 可能與實際送出者不同,`kind` 與紀錄皆正確.有三種:
-  - HTTP/2 之失敗回覆大於串流視窗而請求端不讀取.
-  - HTTP/2,處理函數或 `pre` 之 `failAction` 於 `options.timeout.server` 到期、503 正在送出之當下完成或失敗.
-  - HTTP/2 而請求端沒有送完本體,`options.timeout.server` 與 `payload.timeout` 幾乎同時到期:請求端得到 503,`status` 為 408(兩者相差 10 毫秒以內可重現;`payload.timeout` 遠大於前者即沒有此情形).
 - 已知界限:hapi 解析本體之前(驗證方案之 `authenticate`,或在 `attach` 後註冊之 `onPreAuth`)自行讀取 `req.raw.req` 者,受本體時限約束而可能中斷慢速上傳;無法分辨是使用端在讀取還是 hapi 在丟棄,改法見 README〈界限〉第 20 點.
+- 已知界限:HTTP/2 之處理函數開始讀取本體後永不完成者,回覆照常送出,`response` 事件則可能不觸發(README〈界限〉第 7 點;沒有關卡之 hapi 亦同).
+- 已知界限:不由關卡監看之串流(`selfGuarded` 之回覆,與使用端以 `attach` 後註冊之 `onPreResponse` 換成者)於送出之前即出錯者,請求可能沒有回覆;同一串流經由兩份不同安裝之本套件交出者不支援(README〈界限〉第 2、4 點).
 - 其餘規則皆已套.刻意不套者見規則帳本 R6 之表(物件形式之處理函數、驗證規則物件、伺服器層之預設驗證函數、使用端自己之 `server.ext`).
 - 界限見 README〈界限〉.
-- hapi 升版時須重跑全部測試:出口改寫 `response.source`、`pre[0]` 之位置、特殊路由之流程、`req.mime` 之賦值時機與 `GET`、`HEAD` 不讀本體(規則 R9)、回覆物件之 `_error` 皆依賴 hapi 之現行行為(現行依據為 `@hapi/hapi` 21.4.14).
+- hapi 升版時須重跑全部測試:出口改寫 `response.source`、`pre[0]` 之位置、特殊路由之流程、`req.mime` 之賦值時機與 `GET`、`HEAD` 不讀本體(規則 R9)、回覆物件之 `_error`、請求物件之 `_lifecycle`、`_reply`、`_setResponse`、`_isReplied` 與特殊路由之 `method` 值 `'_special'`(規則 R17,複查指令亦在該條)皆依賴 hapi 之現行行為(現行依據為 `@hapi/hapi` 21.4.14).
 
 ## 最近一次驗證
 
-- 版本:1.0.1(首次發布,2026-12-24).
-
-- 執行環境:Windows、Node 26.沒有在 Linux 上實跑.
-- `src` 38 檔、測試 13 檔(含真瀏覽器之 `e2e-origin`).發布前以 `npm test` 整套執行且全數通過;`api-body` 有兩案曾於負載高時偶發失敗,皆為測試自己之時限過緊,已放寬(neither ends nor gives content-length 一案放寬後單獨連跑 10 次皆通過;ended by requestTimeout of the listener 一案之兩個計時起點原只差 100 毫秒,已改為 1,700 毫秒).
+- 版本:1.0.2(R17、R18;1.0.1 為首次發布,2026-12-24).
+- 1.0.2(2026-12-26):`src` 42 檔、測試 14 檔.發布前以 `npm test` 整套執行(含真瀏覽器之 `e2e-origin` 與 `unit-dist`),909 案全數通過(Node 26.15);`api-early`、`api-reply`、`api-checks` 另於 Node 24.24 執行(371 案),全數通過.`api-early` 對 1.0.1 之 `src` 會失敗;R5(`connection` 標頭、`sendFailed` 之紀錄處、`isExpired`)、R6 之 `pipe`、R9 之關閉時機、R17、R18 之各項條件逐一拿掉,皆有案失敗;唯一例外為 `_reply` 內改寫 `emit` 之一處,拿掉後結果相同:hapi 隨即以 `_setResponse` 收下同一串流.正常與一般失敗之請求與 1.0.1 並排(HTTP/1.1、HTTP/2、`server.inject` 各 2,496 格,含兩種掛載方式與四種使用端擴充點):使用端沒有非同步擴充點者,狀態碼、標頭、本體、紀錄、`resultOf` 與事件先後只有兩種不同,皆限 HTTP/2:本體過大者現在會觸發 `response` 事件;逾 `options.timeout.server` 後處理函數才拋錯者,`resultOf` 現在恆為已送出之 503.使用端有非同步擴充點者另有少數格不同,皆屬與計時器或前一請求收尾之先後,或 1.0.1 之結果較差者.
+- 執行環境:Windows、Node 26 與 24.沒有在 Linux 上實跑.
+- 1.0.1:`src` 38 檔、測試 13 檔(含真瀏覽器之 `e2e-origin`).發布前以 `npm test` 整套執行且全數通過;`api-body` 有兩案曾於負載高時偶發失敗,皆為測試自己之時限過緊,已放寬(neither ends nor gives content-length 一案放寬後單獨連跑 10 次皆通過;ended by requestTimeout of the listener 一案之兩個計時起點原只差 100 毫秒,已改為 1,700 毫秒).
 - 對抗審查七輪,程式修正皆已完成;第三輪起各項皆有測試,並以「改回修正前」證明該測試會失敗.
 - 機械變異:前兩輪對 `src` 執行,存活者皆已補案或推演為等價;「被殺」數含少數誤判,複驗作法見 `sgud/exp/experience.md`〈二、測試〉.其後只驗各項修正,沒有重跑機械變異.
 - 未提供之行為(已知,不修):型別為 hapi 不認得而路由沒有 `payload.allow` 者,收完本體才判定 415,`payload.timeout: false` 時此段不限時;`response.failAction` 不受 `options.timeout.server` 限制(hapi 之行為).

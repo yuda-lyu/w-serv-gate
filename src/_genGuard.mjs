@@ -1,5 +1,6 @@
 import crypto from 'crypto'
 import askCheck from './_askCheck.mjs'
+import holdBody from './_holdBody.mjs'
 import isOver from './_isOver.mjs'
 import judgeSource from './_judgeSource.mjs'
 import judgeStreamBody from './_judgeStreamBody.mjs'
@@ -92,6 +93,7 @@ function genGuard({ cfg, policy, stateOf, bodyTimer, deny }) {
             }
 
             bodyTimer.startRoute(req)
+            holdBody(req)
             state.passed = decl
             let pipe = req.raw.res.stream || req.raw.res //HEAD之HTTP/2, 請求端離開時raw.res不發close
             pipe.once('close', () => {

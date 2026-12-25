@@ -1,10 +1,10 @@
 {
   "name": "w-serv-gate",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "為hapi伺服器之路由提供驗證、授權、來源檢查與統一錯誤回覆之關卡",
   "main": "dist/w-serv-gate.umd.js",
   "dependencies": {
-    "wsemi": "^1.9.125"
+    "wsemi": "^1.9.127"
   },
   "devDependencies": {
     "@hapi/boom": "^10.0.1",

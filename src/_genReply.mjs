@@ -1,6 +1,7 @@
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import isSpecial from './_isSpecial.mjs'
 import judgeSource from './_judgeSource.mjs'
+import { afterSteps } from './_keepReply.mjs'
 
 
 //NO_ERROR, HTTP/2正常關閉串流之代碼(RFC 9113第7節)
@@ -73,9 +74,16 @@ function genReply({ cfg, policy, stateOf, report, isOwn }) {
 
     //endStream, HTTP/2而本體尚未收完者, 回覆送完即關閉串流: 請求端不結束請求時, 串流會一直留著, response事件亦不觸發
     let endStream = (req) => {
-        let { stream } = req.raw.res //HTTP/1.1沒有stream
-        if (stream !== undefined && req.raw.req.complete === false) {
-            stream.once('finish', () => stream.close(NO_ERROR))
+        let { req: src, res: { stream } } = req.raw //HTTP/1.1沒有stream
+        if (stream !== undefined && src.complete === false) {
+            stream.once('finish', () => {
+                stream.close(NO_ERROR)
+                afterSteps(req, () => { //處理步驟進行中者可能尚未開始讀取
+                    if (['data', 'readable'].every((k) => src.listenerCount(k) === 0)) { //沒有人讀取者不會自行銷毀; 有人讀取者(含使用端函數)讀到結尾即銷毀, 不可使其讀取出錯
+                        stream.destroy()
+                    }
+                })
+            })
         }
     }
 

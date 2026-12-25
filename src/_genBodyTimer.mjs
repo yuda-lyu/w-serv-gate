@@ -52,6 +52,7 @@ function genBodyTimer({ stateOf, limits, report }) {
             return
         }
         if (stateOf(req).released === null) { //已交出回覆者, 其結果已定
+            stateOf(req).isExpired = true
             stateOf(req).kind = 'bodyTimeout'
             report(req, {
                 kind: 'bodyTimeout',

@@ -4,9 +4,12 @@ import http from 'http'
 import http2 from 'http2'
 import net from 'net'
 import { PassThrough, Readable } from 'stream'
+import { buffer } from 'stream/consumers'
+import { pipeline } from 'stream/promises'
 import zlib from 'zlib'
 import { fileURLToPath } from 'url'
-import { AUTH, BIN_TYPE, F401, F404, F413, JSON_TYPE, LIMITS, brief, call2, fail, genH2, sleep, until, useKit } from './tools/gateKit.mjs'
+import genGate from '../src/_genGate.mjs'
+import { AUTH, BIN_TYPE, F401, F404, F413, JSON_TYPE, LIMITS, TOKEN, brief, call2, fail, genH2, rawCall, sleep, until, useKit } from './tools/gateKit.mjs'
 
 
 //規格第4節: 本體之讀取、時限與串流路由; 5.1與5.2中與本體有關之列
@@ -213,6 +216,34 @@ describe('api-body', function() {
             assert.deepEqual([r.status, r.n, r.result.kind], ['ECONNRESET', 0, 'bodyTimeout'])
             assert.deepEqual(at, [LIMITS.discard])
         })
+
+        for (let [mode, attach] of [['self', undefined], ['external', { external: true }]]) {
+            it(`${mode}: reached while an own onPreResponse is still running: the connection is ended, with one record and the same result`, async function() {
+                //回覆尚未到關卡之出口, 本體時限即到期: 其後才到出口者不再記錄, 亦不改變結果
+                let before = (server) => server.ext('onPreResponse', async (q, h) => {
+                    await until(() => q.raw.res.destroyed || q.raw.res.stream?.destroyed, 'the end of the connection')
+                    return h.continue
+                })
+                let head = ['POST /a HTTP/1.1', 'Host: h.test', `Authorization: Bearer ${TOKEN}`, 'Content-Type: application/json']
+                let raw = (lines, body) => (port) => rawCall(port, [...head, ...lines], body).catch(() => ({ status: NaN, body: '' })) //伺服器中斷連線
+                let early = { timeout: { server: 50 }, payload: { timeout: TIMEOUT } }
+                let rows = {
+                    'options.timeout.server': [early, undefined, raw(['Content-Length: 9'], '{'), 'NaN'],
+                    'content that is not legal': [{ payload: { timeout: TIMEOUT } }, undefined, raw(['Transfer-Encoding: chunked'], '1\r\n{\r\nzz\r\n'), 'NaN'],
+                    'options.timeout.server on HTTP/2': [early, genH2(), (port) => call2(port, 'POST', '/a', { headers: { ...AUTH, ...JSON_TYPE }, body: '{', stay: true }), 'NONE'],
+                    'no other failure': [{ payload: { timeout: TIMEOUT } }, undefined, raw(['Content-Length: 9'], '{'), 'NaN'],
+                }
+                for (let [name, [options, serverOpt, send, reply]] of Object.entries(rows)) {
+                    reset()
+                    let m = await kit.start({ attach, before, serverOpt, opt: { funLog }, defs: { method: 'POST', path: '/a', gate: 'login', options, handler: ok } })
+                    let r = await send(m.port)
+                    await until(() => m.results.length > 0, `the result, ${name}`)
+                    await sleep(50)
+                    assert.deepEqual([brief(r), m.results], [reply, [{ gate: 'login', kind: 'bodyTimeout', status: 499 }]], name)
+                    assert.deepEqual(logs.filter((v) => v.kind !== undefined), [{ kind: 'bodyTimeout', reason: 'the body is not received in time', status: 499, route: 'POST /a' }], name)
+                }
+            })
+        }
 
         describe('payload.timeout false: a body that is already refused is dropped within the discard limit', function() {
             let big = gz('x'.repeat(500000))
@@ -949,6 +980,163 @@ describe('api-body', function() {
             assert.equal(req.rstCode, 8)
             assert.deepEqual(m.results.map((v) => v.kind), ['unavailable'])
             assert.deepEqual(logs, [{ kind: 'unavailable', reason: 'timeout.server reached', status: 503, route: 'POST /a', errType: 'Error' }])
+        })
+
+        it('a body that is refused while the client sends it whole: the reply ends normally, with one response event and one record', async function() {
+            let m = await kit.start({ opt: { funLog }, serverOpt: genH2(), defs: { method: 'POST', path: '/a', gate: 'login', options: { payload: { maxBytes: 1000, multipart: true } }, handler: ok } })
+            let part = '--B\r\nContent-Disposition: form-data; name="a"\r\n\r\n'
+            let over = [F413, 'bodyTooLarge', 413]
+            for (let [name, [reply, kind, status], body, type, tail] of [
+                ['small', over, 'x'.repeat(5000), BIN_TYPE['content-type'], null],
+                ['larger than the window of the stream', over, 'x'.repeat(300000), BIN_TYPE['content-type'], null],
+                ['in two parts', over, 'x'.repeat(50000), BIN_TYPE['content-type'], { ms: 50, body: 'x'.repeat(50000) }],
+                ['multipart', [F400, 'badRequest', 400], part + 'x'.repeat(300000), 'multipart/form-data; boundary=B', null],
+            ]) {
+                reset()
+                m.results.length = 0
+                let r = { status: 0, body: '' }
+                let client = http2.connect(`http://127.0.0.1:${m.port}`)
+                try {
+                    let req = client.request({ ':method': 'POST', ':path': '/a', ...AUTH, 'content-type': type })
+                    req.setEncoding('utf8')
+                    req.on('response', (h) => {
+                        r.status = h[':status']
+                    })
+                    req.on('data', (d) => {
+                        r.body += d
+                    })
+                    req.on('error', (err) => {
+                        r.cut = err.code
+                    })
+                    if (tail === null) {
+                        req.end(body)
+                    }
+                    else {
+                        req.write(body)
+                        setTimeout(() => req.end(tail.body), tail.ms)
+                    }
+                    await until(() => req.closed && m.results.length > 0, `the end of the stream and the response event, ${name}`)
+                    assert.equal(client.closed || client.destroyed, false, 'the connection is still there')
+                    r.rst = req.rstCode
+                }
+                finally {
+                    client.destroy()
+                }
+                assert.deepEqual([brief(r), r.rst, r.cut, m.results, logs.map((v) => [v.kind, v.status])], [reply, 0, undefined, [{ gate: 'login', kind, status }], [[kind, status]]], name)
+            }
+        })
+
+        describe('options.timeout.server is reached while the handler of a stream route has not read the whole body', function() {
+            //mounts, 掛入方式: 回傳{ port, results }
+            let two = async (def) => {
+                let results = []
+                let other = genGate({ token: TOKEN, funLog }, LIMITS)
+                let m = await kit.start({
+                    serverOpt: genH2(),
+                    before: (server) => {
+                        server.events.on('response', (q) => results.push(other.resultOf(q)))
+                        other.attach(server, { external: true })
+                        other.route(def)
+                    },
+                    attach: { selfGuarded: [{ method: 'POST', path: '/s' }] },
+                    defs: { method: 'GET', path: '/b', gate: 'login', handler: ok },
+                })
+                return { port: m.port, results }
+            }
+            let one = (attach) => (defs) => kit.start({ attach, opt: { funLog }, serverOpt: genH2(), defs })
+            let mounts = { 'self': one(undefined), 'external': one({ external: true }), 'self, the route belongs to another gate': two }
+            //ways, 處理函數之作法; gone於回覆送完後才完成
+            let late = (read) => async (s, gone) => {
+                await gone
+                await read(s)
+            }
+            let ways = {
+                'by for await': late(async (s) => {
+                    for await (let c of s) {
+                        assert.ok(c.length > 0)
+                    }
+                }),
+                'by stream/consumers': late(buffer),
+                'by pipeline': late((s) => pipeline(s, new PassThrough().resume())),
+                'by pipe': late((s) => new Promise((resolve, reject) => {
+                    s.on('error', reject)
+                    s.pipe(new PassThrough().resume()).on('finish', resolve)
+                })),
+                'not at all': late(async () => {}),
+                'a part of it, before the reply is sent': async (s, gone) => {
+                    await new Promise((resolve) => s.once('readable', resolve))
+                    s.read(5)
+                    await gone
+                },
+            }
+            for (let [mount, start] of Object.entries(mounts)) {
+                it(`${mount}: a handler that reads it after the reply is sent is not disturbed, and the request ends when the handler ends`, async function() {
+                    for (let [way, read] of Object.entries(ways)) {
+                        for (let size of [20, 200000]) { //後者大於串流之視窗
+                            reset()
+                            let tag = `${way}, ${size}`
+                            let go = null
+                            let gone = new Promise((resolve) => {
+                                go = resolve
+                            })
+                            let seen = []
+                            let stream = null
+                            let handler = async (q) => {
+                                stream = q.raw.res.stream
+                                await read(q.payload, gone).then(() => seen.push('read'), (err) => seen.push(err.code || err.message))
+                                return 'late'
+                            }
+                            let m = await start({ method: 'POST', path: '/s', gate: 'login', options: { payload: { output: 'stream' }, timeout: { server: 100 } }, handler })
+                            let client = http2.connect(`http://127.0.0.1:${m.port}`) //連線須維持到最後: 連線關閉者, 伺服器端之串流隨之關閉
+                            try {
+                                let req = client.request({ ':method': 'POST', ':path': '/s', ...bin, 'content-length': String(size) })
+                                let status = 0
+                                req.on('response', (h) => {
+                                    status = h[':status']
+                                })
+                                req.on('error', () => {}) //其餘本體不再接收
+                                req.resume()
+                                req.end('x'.repeat(size))
+                                await until(() => req.closed, `the end of the reply, ${tag}`)
+                                await sleep(20)
+                                assert.deepEqual([status, req.rstCode, seen], [503, 0, []], tag)
+                                if (way.startsWith('a part') && size > 20) { //尚有內容未讀, 處理函數結束前可能再讀, 故串流不關閉
+                                    assert.deepEqual([m.results, stream.destroyed], [[], false], tag)
+                                }
+                                go()
+                                await until(() => m.results.length > 0 && stream.destroyed, `the end of the request, ${tag}`)
+                                await sleep(20)
+                                assert.equal(client.closed || client.destroyed, false, 'the connection is still there')
+                            }
+                            finally {
+                                go()
+                                client.destroy()
+                            }
+                            assert.deepEqual([seen, m.results], [['read'], [{ gate: 'login', kind: 'unavailable', status: 503 }]], tag)
+                            assert.deepEqual(logs.filter((v) => v.kind !== undefined).map((v) => [v.kind, v.reason]), [['unavailable', 'timeout.server reached']], tag)
+                        }
+                    }
+                })
+            }
+        })
+
+        it('a handler that has ended while its own listeners still read the body: the body is ended, not broken', async function() {
+            //讀取者可以data或readable事件讀取
+            for (let name of ['data', 'readable']) {
+                let seen = []
+                let handler = (q) => {
+                    let s = q.payload
+                    s.on(name, () => s.read())
+                    for (let k of ['end', 'aborted', 'error', 'close']) {
+                        s.on(k, () => seen.push(k))
+                    }
+                    throw new Error('x')
+                }
+                let m = await kit.start({ serverOpt: genH2(), defs: { method: 'POST', path: '/s', gate: 'login', options: { payload: { output: 'stream' } }, handler } })
+                let r = await call2(m.port, 'POST', '/s', { headers: { ...bin, 'content-length': '50' }, body: 'abc', stay: true })
+                await until(() => m.results.length > 0 && seen.includes('close'), 'the end of the request')
+                assert.deepEqual([r.status, r.rst, seen], [500, 0, ['end', 'close']], name)
+            }
         })
 
         it('a stream request without a body on HTTP/2', async function() {

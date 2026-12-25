@@ -3,6 +3,7 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { PassThrough, Readable } from 'stream'
+import { finished, pipeline } from 'stream/promises'
 import Boom from '@hapi/boom'
 import inert from '@hapi/inert'
 import { AUTH, BIN_TYPE, F404, F500, F500_REPLY, brief, call, call2, genH2, sleep, until, useKit } from './tools/gateKit.mjs'
@@ -168,6 +169,21 @@ describe('api-reply', function() {
             noSecret(r)
         })
 
+        it('an error in the middle is recorded after the response event, with the error as hapi has completed it', async function() {
+            for (let opt of [undefined, { external: true }]) { //紀錄由送出後之擴充點負責
+                let seen = []
+                let m = await kit.start({
+                    attach: opt,
+                    opt: { funLog: (label, { kind }, err) => seen.push([kind, err.isBoom]) },
+                    after: (server) => server.events.on('response', () => seen.push('response')),
+                    defs: { method: 'GET', path: '/a', gate: 'login', handler: part((s) => s.destroy(new Error('x'))) },
+                })
+                assert.equal((await m.call('GET', '/a', { headers: AUTH })).cut, 'ECONNRESET')
+                await until(() => seen.length >= 2, 'the record')
+                assert.deepEqual(seen, ['response', ['sendFailed', true]])
+            }
+        })
+
         it('closed before its end: the connection is ended, so the client does not take it as whole', async function() {
             let r = await kit.one(part((s) => s.destroy()))
             assert.deepEqual([r.status, r.body, r.cut, r.result], [200, 'part', 'ECONNRESET', { gate: 'login', kind: 'sendFailed', status: 499 }])
@@ -234,6 +250,231 @@ describe('api-reply', function() {
                 assert.deepEqual([brief(r), r.result.kind], [F500_REPLY, 'badResponse'])
                 assert.deepEqual(kit.safes(), [{ kind: 'badResponse', reason: 'the stream is already ended', status: 500, route: 'GET /a', ...(hasErr ? { errType: 'Error' } : {}) }])
                 noSecret(r)
+            }
+        })
+
+        //attaches, 兩種掛入方式; records, 各筆紀錄之摘要(external掛入時之警告沒有摘要)
+        let attaches = { 'self': undefined, 'external': { external: true } }
+        let records = () => kit.safes().filter((v) => v !== undefined)
+        for (let [mode, attach] of Object.entries(attaches)) {
+
+            it(`${mode}, a stream given by pre and read by the handler: the handler gets its own error, the same as without the gate`, async function() {
+                //處理函數自行讀取之串流不是回覆, 其例外維持原物件; 關卡只換掉回覆之串流所交出者
+                let Fixed = class extends Error {
+                    get data() {
+                        return 1
+                    }
+                }
+                let errs = {
+                    'AbortSignal.timeout': async () => {
+                        let signal = AbortSignal.timeout(1)
+                        await until(() => signal.aborted, 'the signal')
+                        return signal.reason
+                    },
+                    'abort()': () => {
+                        let ctl = new AbortController()
+                        ctl.abort()
+                        return ctl.signal.reason
+                    },
+                    'an own class with a read-only property': () => Object.assign(new Fixed('m'), { code: 'E1' }),
+                    'a frozen error': () => Object.freeze(new RangeError('m')),
+                }
+                let reads = {
+                    'for await': async (s) => {
+                        for await (let c of s) {
+                            assert.equal(String(c), 'part')
+                        }
+                    },
+                    'pipeline': (s) => pipeline(s, new PassThrough().resume()),
+                    'on error': (s) => new Promise((resolve, reject) => {
+                        s.on('error', reject)
+                        s.resume()
+                    }),
+                }
+                for (let [name, make] of Object.entries(errs)) {
+                    for (let [way, read] of Object.entries(reads)) {
+                        let tag = `${name}, ${way}`
+                        let err = await make()
+                        let seen = []
+                        let handler = async (q) => {
+                            let { s } = q.pre
+                            let reading = read(s)
+                            until(() => s.readableLength === 0, 'the first part').then(() => s.destroy(err)) //已開始讀取
+                            await reading.catch((e) => seen.push([e === err, e.name, e.code, Object.getPrototypeOf(e) === Object.getPrototypeOf(err)]))
+                            return 'done'
+                        }
+                        let pre = [{ method: part(() => {}), assign: 's' }]
+                        let server = kit.newServer()
+                        server.route({ method: 'GET', path: '/a', options: { pre }, handler })
+                        await server.start()
+                        assert.equal(brief(await call(server.info.port, 'GET', '/a')), '200 done', tag)
+                        assert.equal(brief(await kit.one(handler, { attach, options: { pre } })), '200 done', tag)
+                        assert.deepEqual(seen, [[true, err.name, err.code, true], [true, err.name, err.code, true]], tag)
+                    }
+                }
+                assert.deepEqual(records(), [])
+            })
+
+            it(`${mode}, a stream given by pre whose error is handled by a listener that removes itself: the handler reads the rest, the same as without the gate`, async function() {
+                let seen = []
+                let make = () => {
+                    let s = new PassThrough({ autoDestroy: false })
+                    let f = () => s.off('error', f)
+                    s.on('error', f)
+                    s.count = () => [s.listenerCount('error'), s.listenerCount('error', f), s.listenerCount('data')]
+                    s.write('head,')
+                    return s
+                }
+                let handler = async (q) => {
+                    let { s } = q.pre
+                    let text = ''
+                    s.on('data', (c) => {
+                        text += c
+                    })
+                    seen.push(s.count()) //關卡所加之監聽不計入
+                    await until(() => text !== '', 'the first part')
+                    s.emit('error', new RangeError('x'))
+                    s.end('tail')
+                    await until(() => s.readableEnded || s.destroyed, 'the end')
+                    seen.push(s.count())
+                    return text
+                }
+                let pre = [{ method: make, assign: 's' }]
+                let server = kit.newServer()
+                server.route({ method: 'GET', path: '/a', options: { pre }, handler })
+                await server.start()
+                assert.equal(brief(await call(server.info.port, 'GET', '/a')), '200 head,tail')
+                assert.equal(brief(await kit.one(handler, { attach, options: { pre } })), '200 head,tail')
+                assert.deepEqual([seen, records()], [[[1, 1, 1], [0, 0, 1], [1, 1, 1], [0, 0, 1]], []])
+            })
+        }
+
+        describe('a stream whose error is passed on by emit before the reply is sent', function() {
+            //以emit轉交者, 串流自己不會銷毀. gap為到達出口前之非同步空檔, act於其間執行
+            let turns = async () => {
+                for (let i = 0; i < 5; i++) {
+                    await new Promise((resolve) => setImmediate(resolve))
+                }
+            }
+            let gap = (act) => async (q, h) => {
+                await act()
+                await turns()
+                return h.continue
+            }
+            let give = (make) => ({ handler: () => make() })
+            let places = {
+                'an own onPreResponse registered before attach': (make, act) => ({ ...give(make), before: (server) => server.ext('onPreResponse', gap(act)) }),
+                'an own onPostHandler registered before attach': (make, act) => ({ ...give(make), before: (server) => server.ext('onPostHandler', gap(act)) }),
+                'an own onPostHandler registered after attach': (make, act) => ({ ...give(make), after: (server) => server.ext('onPostHandler', gap(act)) }),
+                'the onPostHandler of the route': (make, act) => ({ ...give(make), options: { ext: { onPostHandler: { method: gap(act) } } } }),
+                'the handler, with a stream made by pre': (make, act) => ({
+                    options: { pre: [{ method: () => make(), assign: 's' }] },
+                    handler: async (q) => {
+                        await act()
+                        await turns()
+                        return q.pre.s
+                    },
+                }),
+            }
+            //ways, 各種轉交: [建立回覆之串流而回傳使其出錯之函數, 紀錄之errType]
+            let ways = {
+                'emit': [(s) => () => s.emit('error', new RangeError(SECRET)), 'RangeError'],
+                'emit, by a stream that is piped into it': [(s) => {
+                    let from = new PassThrough()
+                    from.on('error', (err) => s.emit('error', err))
+                    from.pipe(s)
+                    return () => from.destroy(new RangeError(SECRET))
+                }, 'RangeError'],
+                'emit, with a value that can not be read': [(s) => () => {
+                    let { proxy, revoke } = Proxy.revocable(new Error(SECRET), {})
+                    revoke()
+                    s.emit('error', proxy)
+                }, 'Error'],
+            }
+
+            for (let [mode, attach] of Object.entries(attaches)) {
+                for (let [place, build] of Object.entries(places)) {
+                    it(`${mode}, during ${place}: 500 badResponse with one record`, async function() {
+                        for (let [way, [set, errType]] of Object.entries(ways)) {
+                            kit.logs.length = 0
+                            let s
+                            let act
+                            let make = () => {
+                                s = new PassThrough()
+                                s.write('part')
+                                act = set(s)
+                                return s
+                            }
+                            let { handler, ...cfg } = build(make, () => act())
+                            let r = await kit.one(handler, { attach, ...cfg })
+                            assert.deepEqual([brief(r), r.result, s.destroyed], [F500_REPLY, { gate: 'login', kind: 'badResponse', status: 500 }, true], way)
+                            assert.deepEqual(records().map((v) => [v.kind, v.reason, v.status, v.errType]), [['badResponse', 'the stream is already ended', 500, place.endsWith('made by pre') && way.endsWith('read') ? undefined : errType]], way) //pre之值所交出者維持原物件, 此種讀不到其類別
+                            noSecret(r)
+                        }
+                    })
+                }
+
+                it(`${mode}, a listener of its own handles the error, or the stream can not be destroyed: the reply is the stream as before`, async function() {
+                    let odd = (s) => {
+                        let { destroy } = s
+                        s.destroy = () => {
+                            throw new Error(SECRET)
+                        }
+                        return () => {
+                            s.destroy = destroy
+                        }
+                    }
+                    let rows = {
+                        'on': (s) => s.on('error', () => {}),
+                        'once': (s) => s.once('error', () => {}),
+                        'on, removed by itself': (s) => {
+                            let f = () => s.off('error', f)
+                            s.on('error', f)
+                        },
+                        'finished with its cleanup': (s) => finished(s, { cleanup: true }).catch(() => {}),
+                        'destroy that throws': odd,
+                    }
+                    for (let [place, build] of Object.entries(places)) {
+                        for (let [name, own] of Object.entries(rows)) {
+                            let s
+                            let undo
+                            let make = () => {
+                                s = new PassThrough()
+                                undo = own(s)
+                                return s
+                            }
+                            let act = () => {
+                                s.emit('error', new RangeError(SECRET))
+                                if (name.startsWith('destroy')) {
+                                    undo()
+                                }
+                                s.end('done')
+                            }
+                            let { handler, ...cfg } = build(make, act)
+                            let r = await kit.one(handler, { attach, ...cfg })
+                            assert.deepEqual([brief(r), r.result.kind, records()], ['200 done', '', []], `${place}, ${name}`)
+                        }
+                    }
+                })
+            }
+        })
+
+        it('a stream put into several replies is prepared only once', async function() {
+            let seen = []
+            let again = (q, h) => {
+                let { source } = q.response
+                seen.push([source.emit, source.listenerCount('error')])
+                return h.response(source).takeover()
+            }
+            for (let attach of Object.values(attaches)) {
+                seen.length = 0
+                let look = (q, h) => {
+                    again(q, h)
+                    return h.continue
+                }
+                let r = await kit.one(part((s) => s.end('done')), { attach, before: (server) => server.ext('onPreResponse', look), options: { ext: { onPostHandler: { method: again } } } })
+                assert.equal(brief(r), '200 partdone')
+                assert.deepEqual([seen.length, seen[1][0] === seen[0][0], seen[1][1] - seen[0][1]], [2, true, 0])
             }
         })
 
@@ -457,6 +698,13 @@ describe('api-reply', function() {
                     'Error': () => new Error('gone'),
                     'Boom 404': () => Boom.notFound('gone', { a: SECRET }),
                     'Boom 413': () => Boom.entityTooLarge('gone', { a: SECRET }),
+                    'a frozen TypeError': () => Object.freeze(new TypeError('gone')),
+                    'a frozen Boom 404': () => Object.freeze(Boom.notFound('gone')),
+                    'an Error that is not extensible': () => Object.preventExtensions(new Error('gone')),
+                    'an Error with a read-only output': () => Object.defineProperty(new Error('gone'), 'output', { value: 1 }),
+                    'an Error with a read-only isBoom': () => Object.defineProperty(new Error('gone'), 'isBoom', { value: false }),
+                    'a text': () => 'gone',
+                    'an object': () => ({ message: 'gone' }),
                 }
                 for (let [name, make] of Object.entries(errs)) {
                     let give = () => {
@@ -470,14 +718,15 @@ describe('api-reply', function() {
                     for (let [who, cfg, handler] of [['the handler', {}, give], ['an own onPreResponse', { after }, () => 'x'], ['an own onPreResponse before attach, by takeover', { before }, () => 'x']]) {
                         let tag = `${name} by ${who}`
                         let seen = []
-                        let opt = { funLog: (label, { kind, reason, status }, detail) => seen.push([kind, reason, status, detail.message, detail.data]) }
+                        let opt = { funLog: (label, { kind, reason, status }, detail) => seen.push([kind, reason, status, detail.message, detail.name, detail.data]) }
                         let m = await kit.start({ ...cfg, opt, serverOpt: serverOpt(), defs: { method: 'GET', path: '/a', gate: 'login', handler } })
                         let r = await ask(m, '/a', { headers: AUTH })
                         assert.equal(brief(r), '200 part', tag)
                         await until(() => m.results.length > 0 && seen.length > 0, tag)
                         await sleep(20)
                         assert.deepEqual(m.results, [{ gate: 'login', kind: 'sendFailed', status: 500 }], tag)
-                        assert.deepEqual(seen.map((v) => v.slice(0, 4)), [['sendFailed', 'the reply can not be sent', 500, 'gone']], tag)
+                        let type = name.endsWith('TypeError') && who === 'the handler' ? 'TypeError' : 'Error' //經過出口者取原例外, 其餘為hapi所得者
+                        assert.deepEqual(seen.map((v) => v.slice(0, 5)), [['sendFailed', 'the reply can not be sent', 500, 'gone', type]], tag)
                         assert.equal(JSON.stringify(seen).includes(SECRET), false, tag)
                     }
                 }

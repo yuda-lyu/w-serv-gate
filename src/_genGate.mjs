@@ -7,9 +7,12 @@ import genOutlet from './_genOutlet.mjs'
 import genReply from './_genReply.mjs'
 import genReport from './_genReport.mjs'
 import genStateOf from './_genStateOf.mjs'
+import holdBody from './_holdBody.mjs'
 import isNoPath from './_isNoPath.mjs'
 import isSpecial from './_isSpecial.mjs'
 import judgeSource from './_judgeSource.mjs'
+import keepClose from './_keepClose.mjs'
+import keepReply, { isEarly } from './_keepReply.mjs'
 import nameRoute from './_nameRoute.mjs'
 import readAttachArgs from './_readAttachArgs.mjs'
 import readGateOpt from './_readGateOpt.mjs'
@@ -59,7 +62,7 @@ function genGate(opt, limits) {
     let isOwn = (req) => decls.has(req.route.settings)
     let reply = genReply({ cfg, policy, stateOf, report, isOwn })
     let bodyTimer = genBodyTimer({ stateOf, limits, report })
-    let { deny, throwError, stopError, outlet, afterSend, resultOf } = genOutlet({ stateOf, report, reply, fails })
+    let { deny, throwError, stopError, outlet, watchOnly, afterSend, resultOf } = genOutlet({ stateOf, report, reply, fails })
     let genRouteGuard = genGuard({ cfg, policy, stateOf, bodyTimer, deny })
 
     //gateOf, 路由之宣告; 以settings物件之身分辨認(server.table()之列與req.route共用同一settings), 故以複製之設定另行註冊者或改寫settings.app皆不能冒充
@@ -101,6 +104,10 @@ function genGate(opt, limits) {
         }
         srv.ext('onRequest', (req, h) => {
             stateOf(req).entered = true
+            keepReply(req, () => true)
+            if (req.response !== null) { //使用端先註冊之非同步onRequest進行中, 回覆已開始交出
+                return h.continue
+            }
             let kind = judgeSource(policy, req)
             if (kind !== '') {
                 return deny(req, h, kind, { reason: 'not in the allow list' })
@@ -112,15 +119,26 @@ function genGate(opt, limits) {
             return h.continue
         })
         srv.ext('onPreAuth', (req, h) => {
-            if (gateOf(req.route) === null) {
+            let gate = gateOf(req.route)
+            if (gate === null) {
                 return deny(req, h, 'undeclared', { reason: 'the route is not declared', byServer: true })
+            }
+            if (gate === 'selfGuarded') { //關卡之路由於放行時處理, 見_genGuard
+                holdBody(req)
             }
             return h.continue
         })
         srv.ext('onPreResponse', (req, h) => {
             //關卡之路由由路由層之出口處理; selfGuarded之錯誤由註冊它的套件負責
-            let isOurs = isSpecial(req) || gateOf(req.route) === null
-            return isOurs && req.response.isBoom ? outlet(req, h) : h.continue
+            let isOurs = isSpecial(req) || isEarly(req) || gateOf(req.route) === null
+            let { released } = stateOf(req) //已於onRequest拒絕而尚未送出, 回覆即先行交出者, 仍以該拒絕回覆
+            if (isEarly(req) && released === null && req.response.variety === 'stream') { //使用端於attach後註冊之onRequest所回覆者
+                return watchOnly(req, h)
+            }
+            if (!isOurs || !req.response.isBoom) {
+                return h.continue
+            }
+            return released === null ? outlet(req, h) : keepClose(req, req.response, released)
         })
     }
 
@@ -131,8 +149,11 @@ function genGate(opt, limits) {
             }
             let { external, selfGuarded } = readAttachArgs(srv, optAttach)
             if (external) {
-                //只看請求目標有無路徑: 沒有路徑者不屬任何路由, 其餘請求原樣通過
-                srv.ext('onRequest', (req, h) => isNoPath(req) ? denyNoPath(req, h) : h.continue)
+                //請求目標沒有路徑者不屬任何路由, 於此拒絕; 其餘請求原樣通過
+                srv.ext('onRequest', (req, h) => {
+                    keepReply(req, isOwn)
+                    return isNoPath(req) ? denyNoPath(req, h) : h.continue
+                })
             }
             else {
                 guardServer(srv)

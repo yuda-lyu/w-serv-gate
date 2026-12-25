@@ -4,12 +4,10 @@ import isBadPreflight from './_isBadPreflight.mjs'
 import isHostRefused from './_isHostRefused.mjs'
 import isOver from './_isOver.mjs'
 import isSpecial from './_isSpecial.mjs'
+import keepClose from './_keepClose.mjs'
+import { isLate } from './_keepReply.mjs'
 import readBoom from './_readBoom.mjs'
 import toSafeError from './_toSafeError.mjs'
-
-
-//INTERNAL_ERROR, HTTP/2關閉串流之代碼(RFC 9113第7節), 請求端據此得知內容不完整
-let INTERNAL_ERROR = 2
 
 
 /**
@@ -20,12 +18,15 @@ let INTERNAL_ERROR = 2
  * @param {Function} ctx.report 輸入紀錄函數
  * @param {Function} ctx.reply 輸入失敗回覆函數
  * @param {WeakMap} ctx.fails 輸入genFail所建錯誤至其對外內容之對照
- * @returns {Object} 回傳物件{ deny, throwError, stopError, outlet, afterSend, resultOf }
+ * @returns {Object} 回傳物件{ deny, throwError, stopError, outlet, watchOnly, afterSend, resultOf }
  */
 function genOutlet({ stateOf, report, reply, fails }) {
 
-    //deny, 關卡自己決定之失敗: 記錄後回覆
+    //deny, 關卡自己決定之失敗: 記錄後回覆; 回覆已先行交出者(使用端先註冊之非同步onPreAuth進行中), 此失敗不採用, 亦不記錄
     let deny = (req, h, kind, { reason, err, byServer = false, can }) => {
+        if (isLate(req)) {
+            return h.response('').takeover()
+        }
         let fail = { kind, ...failKinds[kind], can }
         report(req, { ...fail, reason, err, byServer })
         return reply(req, h, fail)
@@ -52,8 +53,8 @@ function genOutlet({ stateOf, report, reply, fails }) {
         return { fail, headers, log: { ...fail, reason: isTimeUp(req, status) ? 'timeout.server reached' : 'thrown', err: cause, detail, byServer } }
     }
 
-    //replyError, 例外改為固定回覆
-    let replyError = (req, h, err) => {
+    //replyFail, 例外改為固定回覆
+    let replyFail = (req, h, err) => {
         let { fail, headers, log } = readFail(req, err)
         if (fail.status === 400 && isSpecial(req) && !stateOf(req).entered && isHostRefused(req)) {
             return deny(req, h, 'badHost', { reason: 'refused by hapi' })
@@ -63,6 +64,11 @@ function genOutlet({ stateOf, report, reply, fails }) {
         }
         report(req, log)
         return reply(req, h, fail, headers)
+    }
+
+    //replyError, 例外之回覆, 連線是否關閉依該例外
+    let replyError = (req, h, err) => {
+        return keepClose(req, err, replyFail(req, h, err))
     }
 
     //reportLate, 請求結束後才得到之例外: hapi不再理會, 只記錄
@@ -88,8 +94,15 @@ function genOutlet({ stateOf, report, reply, fails }) {
         return replyError(req, h, err)
     }
 
+    //reportUnsent, 記錄送出失敗
+    let reportUnsent = (req, err) => {
+        let detail = readBoom(err).status >= 500 ? err : toSafeError(err)
+        report(req, { kind: 'sendFailed', status: 500, reason: 'the reply can not be sent', err, detail, byServer: true })
+    }
+
     //watchStream, 回覆串流未讀完即關閉或出錯者主動中斷: hapi會正常結束回覆(HTTP/2含出錯)而使請求端把不完整之內容當成完整; 開始輸送前即出錯者(如加密cookie或非同步之onPreResponse尚未完成), hapi則不回覆而使請求懸置
-    let watchStream = (req, res) => {
+    //hasLate, 其後是否會執行afterSend(出錯者由其記錄); 不會者, 出錯時於此記錄
+    let watchStream = (req, res, hasLate) => {
         let src = res.source
         let raw = req.raw.res
 
@@ -105,18 +118,22 @@ function genOutlet({ stateOf, report, reply, fails }) {
                 raw.destroy()
             }
             else {
-                raw.stream.close(INTERNAL_ERROR) //HTTP/2之raw.destroy()等於正常結束
+                raw.stream.destroy(new Error('the reply is not complete')) //以INTERNAL_ERROR(RFC 9113第7節)關閉, 請求端據此得知內容不完整; HTTP/2之raw.destroy()等於正常結束, 而raw.stream.close於標頭送出前可能仍為正常結束
             }
         }
 
         src.once('error', (err) => {
             if (!isIdle()) {
-                stateOf(req).broken = err //中斷後hapi以為是請求端離開而不理會此錯誤, 故自行記下
+                stateOf(req).broken = src.errored instanceof Error ? src.errored : err //中斷後hapi以為是請求端離開而不理會此錯誤, 故自行記下; err可能為holdStream另建者, errored為原例外
+                if (!hasLate) {
+                    reportUnsent(req, stateOf(req).broken)
+                    stateOf(req).kind = 'sendFailed' //其後仍可能比對到關卡之路由而執行afterSend, 使其不再記錄
+                }
                 cut()
             }
         })
         src.once('close', () => {
-            if (src.errored || isIdle()) {
+            if (src.errored || stateOf(req).broken !== null || isIdle()) { //以emit出錯後才關閉者沒有errored
                 return
             }
             stateOf(req).kind = 'sendFailed'
@@ -125,19 +142,37 @@ function genOutlet({ stateOf, report, reply, fails }) {
         })
     }
 
+    //checkStream, 檢查並監看回覆串流, 已結束者改為固定回覆; 可以送出者回傳h.continue
+    let checkStream = (req, h, hasLate) => {
+        let res = req.response
+        let src = res.source
+        if (src.errored || src.destroyed || src.readableEnded) {
+            return deny(req, h, 'badResponse', { reason: 'the stream is already ended', err: src.errored || undefined, byServer: true })
+        }
+        watchStream(req, res, hasLate)
+        return h.continue
+    }
+
+    //watchOnly, 不屬任何路由之回覆串流(自建模式之使用端以onRequest回覆者): 只檢查與監看
+    let watchOnly = (req, h) => {
+        return checkStream(req, h, false)
+    }
+
     //outlet, 掛於onPreResponse: 錯誤改為固定回覆, 物件於此序列化, 檢查串流
     let outlet = (req, h) => {
         let res = req.response
+        if (stateOf(req).isExpired) { //已記錄並中斷連線
+            return h.continue
+        }
         if (res.isBoom) {
             return replyError(req, h, res)
         }
 
         if (res.variety === 'stream') {
-            let src = res.source
-            if (src.errored || src.destroyed || src.readableEnded) {
-                return deny(req, h, 'badResponse', { reason: 'the stream is already ended', err: src.errored || undefined, byServer: true })
+            let r = checkStream(req, h, true)
+            if (r !== h.continue) {
+                return r
             }
-            watchStream(req, res)
         }
         else if (res.variety === 'plain' && res.source !== null && typeof res.source !== 'string') {
             try {
@@ -232,14 +267,12 @@ function genOutlet({ stateOf, report, reply, fails }) {
         return isOurs && res !== released && isThrown && ((released !== null && statusOf(req) >= 500) || isCut(req)) ? 'sendFailed' : ''
     }
 
-    //afterSend, 掛於onPostResponse: 出口之後才失敗者於此記錄(關卡自己中斷之串流已記過)
+    //afterSend, 掛於onPostResponse: 出口之後才失敗者於此記錄(串流提早關閉者已由watchStream記過)
     let afterSend = (req) => {
         let kind = stateOf(req).kind === 'sendFailed' ? '' : lateKind(req)
         let res = req.response
         if (kind === 'sendFailed') {
-            let err = stateOf(req).broken || (res.isBoom ? res : res._error)
-            let detail = readBoom(err).status >= 500 ? err : toSafeError(err)
-            report(req, { kind, status: 500, reason: 'the reply can not be sent', err, detail, byServer: true })
+            reportUnsent(req, stateOf(req).broken || (res.isBoom ? res : res._error))
         }
         else if (kind === 'aborted') {
             //處理函數所拋之例外, 沒有經過出口, 故另行記錄; 離開後timeout.server到期之503由hapi產生, 不是例外
@@ -255,7 +288,7 @@ function genOutlet({ stateOf, report, reply, fails }) {
     let resultOf = (req) => {
         let kind = lateKind(req)
         let status = statusOf(req)
-        if (kind === 'aborted') {
+        if (kind === 'aborted' || stateOf(req).isExpired) {
             status = leftStatus(req)
         }
         else if (kind === 'sendFailed') {
@@ -264,7 +297,7 @@ function genOutlet({ stateOf, report, reply, fails }) {
         return { kind: kind || stateOf(req).kind, status }
     }
 
-    return { deny, throwError, stopError, outlet, afterSend, resultOf }
+    return { deny, throwError, stopError, outlet, watchOnly, afterSend, resultOf }
 }
 
 

@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>_holdStream.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#askCheck">askCheck</a></li><li><a href="global.html#bodyLimits">bodyLimits</a></li><li><a href="global.html#buildRoute">buildRoute</a></li><li><a href="global.html#countHeader">countHeader</a></li><li><a href="global.html#createServGate">createServGate</a></li><li><a href="global.html#failKinds">failKinds</a></li><li><a href="global.html#failOfStatus">failOfStatus</a></li><li><a href="global.html#genBodyTimer">genBodyTimer</a></li><li><a href="global.html#genFailMaker">genFailMaker</a></li><li><a href="global.html#genGate">genGate</a></li><li><a href="global.html#genGuard">genGuard</a></li><li><a href="global.html#genOutlet">genOutlet</a></li><li><a href="global.html#genReply">genReply</a></li><li><a href="global.html#genReport">genReport</a></li><li><a href="global.html#genStateOf">genStateOf</a></li><li><a href="global.html#guardInputFun">guardInputFun</a></li><li><a href="global.html#guardRouteFun">guardRouteFun</a></li><li><a href="global.html#hasUnknownKey">hasUnknownKey</a></li><li><a href="global.html#holdBody">holdBody</a></li><li><a href="global.html#holdStream">holdStream</a></li><li><a href="global.html#isBadPreflight">isBadPreflight</a></li><li><a href="global.html#isHostRefused">isHostRefused</a></li><li><a href="global.html#isNoPath">isNoPath</a></li><li><a href="global.html#isOrigin">isOrigin</a></li><li><a href="global.html#isOtherTarget">isOtherTarget</a></li><li><a href="global.html#isOver">isOver</a></li><li><a href="global.html#isSpecial">isSpecial</a></li><li><a href="global.html#judgeSource">judgeSource</a></li><li><a href="global.html#judgeStreamBody">judgeStreamBody</a></li><li><a href="global.html#keepClose">keepClose</a></li><li><a href="global.html#keepReply">keepReply</a></li><li><a href="global.html#nameRoute">nameRoute</a></li><li><a href="global.html#normHost">normHost</a></li><li><a href="global.html#parseHost">parseHost</a></li><li><a href="global.html#readAttachArgs">readAttachArgs</a></li><li><a href="global.html#readBoom">readBoom</a></li><li><a href="global.html#readGateOpt">readGateOpt</a></li><li><a href="global.html#readRouteDefs">readRouteDefs</a></li><li><a href="global.html#readToken">readToken</a></li><li><a href="global.html#textVhost">textVhost</a></li><li><a href="global.html#toHapiError">toHapiError</a></li><li><a href="global.html#toSafeError">toSafeError</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">_holdStream.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import isfun from 'wsemi/src/isfun.mjs'
+import toHapiError from './_toHapiError.mjs'
+
+
+//wraps, 已改寫emit之串流; 同一串流只改寫一次
+let wraps = new WeakSet()
+
+
+//closeStream, 銷毀串流, 銷毀時所拋之例外不理會; 不能交給destroy之例外(讀取即拋錯), 改為不帶例外
+export let closeStream = (src, err) => {
+    for (let v of [err, undefined]) {
+        try {
+            src.destroy(v)
+            return
+        }
+        catch (e) {
+            //續試下一種
+        }
+    }
+}
+
+
+//look, 本套件所掛之監聽, 最先執行: 該次沒有其他監聽者時銷毀串流, 使出口得知其已出錯; 其他監聽者可能於執行時自行移除, 故須於最先判斷
+let look = function (err) {
+    if (this.listeners('error').every((v) => v === look)) {
+        closeStream(this, err)
+    }
+}
+
+
+//hideLook, 使該串流之listenerCount不計入look: Node之pipe以監聽數為0得知沒有其他人處置, 而自行銷毀串流
+let hideLook = (src) => {
+    let { listenerCount } = src
+    let value = (name, ...args) => {
+        let n = listenerCount.call(src, name, ...args)
+        return name === 'error' &amp;&amp; args.length === 0 &amp;&amp; src.listeners('error').includes(look) ? n - 1 : n
+    }
+    Object.defineProperty(src, 'listenerCount', { value, writable: true, configurable: true })
+}
+
+
+/**
+ * 使回覆所用之串流恆有error之監聽
+ *
+ * 須於取得串流時即呼叫. 出錯之處置與紀錄不在此, 見_genOutlet之watchStream
+ *
+ * @param {*} res 輸入使用端函數之回傳值或hapi之回覆物件
+ * @param {Boolean} [isReply=false] 輸入是否為交給hapi作為回覆者布林值, 是者另使交給各監聽之error皆為hapi能處理者; 使用端可能自行讀取者(pre之值等)不可為是, 其例外須維持原物件
+ * @returns {Boolean} 回傳res是否為串流或以串流為內容之布林值
+ */
+function holdStream(res, isReply = false) {
+    try {
+        let src = isfun(res?.pipe) ? res : res?.source
+        if (!isfun(src?.pipe)) {
+            return false
+        }
+        if (!src.listeners('error').includes(look)) {
+            src.prependListener('error', look)
+            hideLook(src)
+        }
+        if (isReply &amp;&amp; !wraps.has(src)) {
+            let { emit } = src
+            src.emit = (name, ...args) => emit.call(src, name, ...(name === 'error' ? [toHapiError(args[0])] : args))
+            wraps.add(src)
+        }
+        return true
+    }
+    catch (err) { //讀取即拋錯之物件, 由hapi或出口判斷
+        return false
+    }
+}
+
+
+export default holdStream
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Dec 26 2026 06:16:20 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

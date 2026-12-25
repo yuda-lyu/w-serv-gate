@@ -25,7 +25,7 @@ let isTimeout = (err, ms) => {
  * @returns {Promise} 回傳Promise, resolve回傳物件{ ok, reason, err, byServer }: ok為是否通過, reason為紀錄用之原因, err為例外, byServer為是否屬伺服器端之問題(明確回傳false者不是)
  */
 async function askCheck(name, fun, arg, ms) {
-    let r = await pm2resolve((a) => pmTimeout(Promise.resolve(fun(a)), ms))(arg)
+    let r = await pm2resolve((a) => pmTimeout((async () => fun(a))(), ms))(arg)
     if (r.state !== 'success') {
         let reason = isTimeout(r.msg, ms) ? `${name} is not finished in time` : `${name} threw`
         return { ok: false, reason, err: r.msg, byServer: true }

@@ -56,7 +56,7 @@ describe('unit-dist', function() {
 
     it('only the built-in modules used by src are left outside', function() {
         let names = [...fs.readFileSync(fpMain, 'utf8').matchAll(/require\(["']([^"']+)["']\)/g)].map((m) => m[1])
-        assert.deepEqual([...new Set(names)].sort(), ['crypto', 'http'])
+        assert.deepEqual([...new Set(names)].sort(), ['async_hooks', 'crypto', 'http'])
     })
 
     it('require and import both give the function, which guards a server', async function() {

@@ -1,7 +1,7 @@
 import assert from 'assert/strict'
 import http from 'http'
 import Boom from '@hapi/boom'
-import { AUTH, F401, F403, F404, F500, JSON_TYPE, brief, fail, sleep, until, useKit } from './tools/gateKit.mjs'
+import { AUTH, F401, F403, F404, F500, JSON_TYPE, brief, call2, fail, genH2, sleep, until, useKit } from './tools/gateKit.mjs'
 
 
 //規格第5.1節: 處理函數、pre、ext、failAction拋出或回傳之失敗; 2.5: genFail與resultOf; 第6節: 回覆形狀
@@ -396,6 +396,42 @@ describe('api-handler', function() {
             assert.deepEqual(seen, [['thrown', 'RangeError', SECRET]])
         })
 
+        //key, 讀取即拋錯之鍵; hapi於取得函數之回傳值後讀取pipe
+        let unreadable = (key) => new Proxy({ a: 1 }, {
+            get: (o, k) => {
+                if (k === key) {
+                    throw new TypeError(SECRET)
+                }
+                return o[k]
+            },
+        })
+        //gives, 可以回傳物件之位置: [位置, 路由設定, 處理函數執行次數]
+        let gives = [
+            ...places.filter(([place]) => !['response.schema', 'response.status'].includes(place) && (!place.startsWith('validate.') || place === 'validate.failAction')),
+            ['a group of pre', (fun) => ({ pre: [[fun, () => 'y']] }), 0],
+            ['ext.onPostAuth', (method) => ({ ext: { onPostAuth: { method } } }), 0],
+        ]
+        for (let [place, make, n] of gives) {
+            it(`an object whose pipe can not be read, given by ${place}: handlerError with one record`, async function() {
+                for (let give of [() => unreadable('pipe'), async () => unreadable('pipe'), () => Object.defineProperty({}, 'pipe', { get: toss(() => new TypeError(SECRET)) })]) {
+                    kit.logs.length = 0
+                    let r = await kit.one(make === null ? give : ok, { options: make === null ? {} : make(give) })
+                    assert.deepEqual([brief(r), r.n, r.result], [F500, n, { gate: 'login', kind: 'handlerError', status: 500 }])
+                    assert.deepEqual(kit.safes(), [{ kind: 'handlerError', reason: 'thrown', status: 500, route: 'GET /a', errType: 'TypeError' }])
+                    noSecret(r)
+                }
+            })
+        }
+
+        it('an object with another key that can not be read is still given to hapi', async function() {
+            let give = () => unreadable('source')
+            assert.equal(brief(await kit.one(give)), '200 {"a":1}')
+            for (let [place, make] of gives.filter(([v]) => ['pre', 'a group of pre', 'the failAction of pre'].includes(v))) {
+                assert.equal(brief(await kit.one(ok, { options: make(give) })), '200 reached', place)
+            }
+            assert.deepEqual(kit.logs, [])
+        })
+
         it('the settings of response other than failAction are kept', async function() {
             let schema = (v) => ({ a: v.a + 1 })
             let r = await kit.one(() => ({ a: 1 }), { options: { response: { schema, modify: true } } })
@@ -488,6 +524,41 @@ describe('api-handler', function() {
             let r = await kit.one(handler)
             assert.deepEqual([r.headers['retry-after'], r.headers.allow, r.headers['x-reason'], r.headers.location, r.headers['set-cookie']], ['30', 'GET', undefined, undefined, undefined])
             noSecret(r)
+        })
+
+        it('connection is kept only when its value is exactly close, and never on HTTP/2', async function() {
+            let headers = { ...AUTH, connection: 'keep-alive' }
+            for (let [name, value, seen] of [['connection', 'close', 'close'], ['Connection', 'close', 'close'], ['connection', 'Close', 'keep-alive'], ['connection', 'close, x-a', 'keep-alive'], ['connection', 'keep-alive', 'keep-alive'], ['x-b', 'close', 'keep-alive']]) {
+                let handler = () => {
+                    let e = Boom.badRequest(SECRET)
+                    e.output.headers[name] = value
+                    throw e
+                }
+                let r = await kit.one(handler, { req: { headers } })
+                assert.deepEqual([brief(r), r.headers.connection], [F400, seen], `${name}: ${value}`)
+
+                let sent = []
+                let before = (server) => server.events.on('response', (req) => sent.push(req.response.headers.connection))
+                let m = await kit.start({ before, serverOpt: genH2(), defs: { method: 'GET', path: '/a', gate: 'login', handler } })
+                assert.equal(brief(await call2(m.port, 'GET', '/a', { headers: AUTH })), F400)
+                await until(() => sent.length > 0, 'the response event')
+                assert.deepEqual(sent, [undefined], `${name}: ${value}`)
+            }
+        })
+
+        it('connection: close is also kept when the failAction of pre throws it', async function() {
+            for (let [value, seen] of [['close', 'close'], ['Close', 'keep-alive']]) {
+                let method = () => {
+                    throw new Error('x')
+                }
+                let failAction = () => {
+                    let e = Boom.badRequest(SECRET)
+                    e.output.headers.connection = value
+                    throw e
+                }
+                let r = await kit.one(ok, { options: { pre: [{ method, failAction }] }, req: { headers: { ...AUTH, connection: 'keep-alive' } } })
+                assert.deepEqual([brief(r), r.headers.connection, r.n], [F400, seen, 0], value)
+            }
         })
 
         it('the names of its headers are not case sensitive', async function() {

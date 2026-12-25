@@ -12,10 +12,15 @@ let never = () => new Promise(() => {})
 let ok = () => 'reached'
 
 
+//tagged, 自帶Symbol.toStringTag之Promise
+let tagged = (p) => Object.defineProperty(p, Symbol.toStringTag, { value: 'Own' })
+
+
 //GOODS, 等候後恰為true者
 let GOODS = {
     'true': () => true,
     'a promise of true': async () => true,
+    'a promise of true with a tag of its own': () => tagged(Promise.resolve(true)),
     'a thenable of true': () => ({ then: (resolve) => resolve(true) }),
 }
 
@@ -48,6 +53,7 @@ let BADS = {
     'a function': [() => () => true, true, OTHER],
     'a symbol': [() => Symbol('true'), true, OTHER],
     'a promise of 1': [async () => 1, true, OTHER],
+    'a promise with a tag of its own that rejects': [() => tagged(Promise.reject(new Error(SECRET))), true, 'threw'],
     'an error object': [() => new Error(SECRET), true, OTHER],
     'throwing an error': [() => {
         throw new Error(SECRET)
