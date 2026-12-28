@@ -198,7 +198,7 @@ describe('api-readme', function() {
                 return { route: `${method.toLowerCase()} ${p}`, declared: method === 'DELETE' ? { can: 'item.remove' } : 'login', kind, status }
             }))
             //主控台只有一行摘要, 沒有檔案路徑
-            assert.deepEqual(kit.safes(), [{ kind: 'storeBusy', reason: 'genFail', status: 503, route: 'DELETE /items/{id}', errType: 'Error' }])
+            assert.deepEqual(kit.safes(), [{ kind: 'storeBusy', reason: 'genFail', reasonCode: 'genFail', status: 503, route: 'DELETE /items/{id}', errType: 'Error' }])
             assert.equal(kit.texts().join().includes('items.db'), false)
         })
 
@@ -359,6 +359,49 @@ describe('api-readme', function() {
                 let f = toss(() => new Boom.Boom('x', { statusCode }))
                 assert.deepEqual([brief(await kit.one(f)), brief(await kit.one(ok, { options: { pre: [f] } }))], [reply, reply])
             }
+        })
+
+        it('settings that ignore a failure let the handler run', async function() {
+            says('- `pre` 之 `failAction` 為 `\'ignore\'` 或 `\'log\'` 者,依 hapi 之定義:該 `pre` 失敗時照常往下執行處理函數,沒有失敗回覆,也不記錄.')
+            says('- 路由或伺服器把 `state.failAction` 設為 `\'ignore\'`、`\'log\'`,或把 `state.parse` 設為 `false` 者,cookie 不合時不回 400,照常往下執行.')
+            let seen = []
+            let opt = { funLog: (label, safe) => seen.push(safe.kind) }
+            let req = { headers: { ...AUTH, cookie: 'a="' } }
+            for (let failAction of ['ignore', 'log']) {
+                let r = await kit.one(ok, { opt, options: { pre: [{ method: toss(() => new Error('x')), failAction }] } })
+                assert.deepEqual([brief(r), r.n], ['200 reached', 1], failAction)
+            }
+            for (let state of [{ failAction: 'ignore' }, { failAction: 'log' }, { parse: false }]) {
+                for (let place of [{ options: { state } }, { serverOpt: { routes: { state } } }]) {
+                    let r = await kit.one(ok, { opt, req, ...place })
+                    assert.deepEqual([brief(r), r.n], ['200 reached', 1], JSON.stringify(place))
+                }
+            }
+            assert.deepEqual(seen, [])
+            assert.deepEqual([brief(await kit.one(ok, { opt, req })), seen], [F400, ['badRequest']]) //沒有上列設定者
+        })
+
+        it('a range request, and the setting that turns it off', async function() {
+            says('不需要範圍請求者,於路由之 `options` 或伺服器之 `routes` 設 `response: { ranges: false }`:一律回覆完整內容,不再有 206 與 416.')
+            let seen = []
+            let opt = { funLog: (label, safe) => seen.push(safe.kind) }
+            let response = { ranges: false }
+            for (let [place, statuses] of [[{}, [206, 416]], [{ options: { response } }, [200, 200]], [{ serverOpt: { routes: { response } } }, [200, 200]]]) {
+                let got = []
+                for (let range of ['bytes=1-2', 'bytes=90-']) {
+                    let r = await kit.one(ok, { opt, req: { headers: { ...AUTH, range } }, ...place })
+                    got.push(r.status)
+                }
+                assert.deepEqual([got, seen], [statuses, []], JSON.stringify(place))
+            }
+        })
+
+        it('the codes of the records are those of the table, and the two of attach are in the text', async function() {
+            let { default: reasons } = await import('../src/_reasons.mjs')
+            let rows = md.split('\n| `reasonCode` | 意義 |\n|---|---|\n')[1].split('\n\n')[0].split('\n')
+            let codes = rows.flatMap((row) => row.split('|')[1].match(/\w+/g))
+            assert.deepEqual([...codes].sort(), Object.keys(reasons).sort())
+            says('`reasonCode` 依序為 `noVerification`、`externalOnly`')
         })
 
     })

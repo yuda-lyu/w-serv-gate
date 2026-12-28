@@ -56,10 +56,11 @@ describe('e2e-origin', function() {
     })
 
     //startApi, 含POST /api與自己之網頁/page; seen為伺服器收到之/api請求[方法, Origin], n為處理函數執行次數
-    let startApi = async (opt, init = JSON_POST) => {
+    let startApi = async (opt, init = JSON_POST, serverOpt) => {
         let out = { seen: [], n: 0 }
         let m = await kit.start({
             opt,
+            serverOpt,
             before: (server) => {
                 server.listener.on('request', (req) => {
                     if (req.url === '/api') {
@@ -138,7 +139,7 @@ describe('e2e-origin', function() {
     describe('a page of another origin', function() {
 
         //run, 網頁先起(其來源供allowedOrigins使用), 再起服務; 網頁內容於請求時才產生
-        let run = async (genOpt, { init = JSON_POST, headers } = {}) => {
+        let run = async (genOpt, { init = JSON_POST, headers, path = '/api', serverOpt } = {}) => {
             let html = ''
             let server = http.createServer((req, res) => {
                 res.writeHead(200, { 'content-type': 'text/html; charset=utf-8', 'connection': 'close', ...headers })
@@ -147,8 +148,8 @@ describe('e2e-origin', function() {
             pages.push(server)
             await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
             let from = `http://127.0.0.1:${server.address().port}`
-            let api = await startApi(genOpt(from))
-            html = genPage(`${api.origin}/api`, init)
+            let api = await startApi(genOpt(from), JSON_POST, serverOpt)
+            html = genPage(`${api.origin}${path}`, init)
             return { text: await press(from), from, api }
         }
 
@@ -162,6 +163,13 @@ describe('e2e-origin', function() {
             let init = { ...JSON_POST, headers: { ...JSON_POST.headers, authorization: 'Bearer no' } }
             let { text, api } = await run((from) => ({ allowedOrigins: [from] }), { init })
             assert.deepEqual([text, api.n], ['401 {"err":"unauthorized","code":"unauthorized"}', 0])
+        })
+
+        it('is allowed: a request with credentials to an unknown path can read the 404 when routes.cors of the server has credentials', async function() {
+            for (let [cors, text] of [[{ credentials: true }, '404 {"err":"not found","code":"notFound"}'], [true, 'TypeError']]) {
+                let r = await run((from) => ({ allowedOrigins: [from] }), { init: { credentials: 'include' }, path: '/none', serverOpt: { routes: { cors } } })
+                assert.equal(r.text, text, JSON.stringify(cors))
+            }
         })
 
         it('is allowed: opt.tokenHeader is in the allowed headers of the preflight', async function() {

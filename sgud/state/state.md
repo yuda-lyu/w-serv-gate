@@ -6,19 +6,19 @@
 
 | 功能 | 現況 | 規則 | 測試 |
 |---|---|---|---|
-| 選項讀取與檢查(每鍵只讀一次,含 `funLog`、`logDetail`) | 已完成 | R1、R7、R8 | `unit-options`、`api-log` |
+| 選項讀取與檢查(每鍵只讀一次,含 `funLog`、`logDetail`);`attach` 之錯誤訊息可代入包裝套件之選項名稱(`nameExternal`、`nameSelfGuarded`) | 已完成 | R1、R7、R8 | `unit-options`、`api-log` |
 | `attach`(自建與外部兩種模式)、啟動檢查、`selfGuarded` | 已完成 | R3、R8 | `unit-options`、`api-routes` |
-| `route` 之宣告檢查與註冊 | 已完成 | R3、R7 | `api-routes` |
+| `route` 之宣告檢查與註冊;`check` 只檢查而不註冊 | 已完成 | R3、R7、R8 | `api-routes` |
 | 權杖、`verify`、`can` | 已完成 | R2、R4 | `api-checks` |
-| Host、Origin、CORS、預檢、請求目標不含路徑 | 已完成 | R10 | `api-source`、`e2e-origin` |
+| Host、Origin(含自訂協定之來源)、CORS(含未知路徑之憑證標頭)、預檢、請求目標不含路徑 | 已完成 | R10 | `api-source`、`e2e-origin` |
 | 收本體之時限與串流路由之標頭檢查 | 已完成 | R4、R9 | `api-body`、`api-limits` |
 | 失敗之固定回覆、`genFail`、`toReply` | 已完成 | R5、R6 | `api-handler`、`api-reply` |
-| 使用端函數之外包(含 `pre`、`ext` 之項目不是純物件者,與回傳值無法讀取 `pipe` 或 `then` 者) | 已完成 | R6 | `api-handler` |
+| 使用端函數之外包(含 `pre`、`ext` 之項目不是純物件者,與回傳值無法讀取 `pipe` 或 `then` 者);伺服器之 `routes.ext` 亦外包,`server.rules` 與處理函數之 `defaults` 所給之 `ext` 不接受 | 已完成 | R3、R6 | `api-handler`、`api-routes` |
 | 已交出之回覆不再更換(請求本體之後還有不合語法之內容者,回 400 而服務照常) | 已完成 | R17 | `api-early` |
 | 例外之 `connection` 標頭恰為 `close` 者,HTTP/1.1 之回覆保留之 | 已完成 | R5 | `api-early`、`api-handler` |
 | 接收本體之串流與使用端函數所給之串流恆有 `error` 之監聽;只有作為回覆者,其 `error` 值才經轉換 | 已完成 | R18 | `api-early`、`api-reply` |
 | 自建模式之使用端以 `attach` 後註冊之 `onRequest` 給串流者,送到一半出錯或提早關閉即中斷並記錄 | 已完成 | R5 | `api-early` |
-| 紀錄、`resultOf`、`table`、`tokenOf` | 已完成 | R3、R11 | `api-log`、`unit-safeError`、`api-routes`、`api-checks` |
+| 紀錄(含原因之固定代碼 `reasonCode`)、與請求無關之紀錄 `log`、`resultOf`、`table`、`tokenOf` | 已完成 | R3、R11 | `api-log`、`unit-safeError`、`api-routes`、`api-checks` |
 | 打包檔 | 建置腳本已完成;`dist/` 早於 `src` 之後續修正,發布時重建 | R13 | `unit-dist` |
 | README 之範例,與各表所寫特殊情形之核對 | 已完成 | R14 | `api-readme` |
 
@@ -27,14 +27,23 @@
 - 已知界限:hapi 解析本體之前(驗證方案之 `authenticate`,或在 `attach` 後註冊之 `onPreAuth`)自行讀取 `req.raw.req` 者,受本體時限約束而可能中斷慢速上傳;無法分辨是使用端在讀取還是 hapi 在丟棄,改法見 README〈界限〉第 20 點.
 - 已知界限:HTTP/2 之處理函數開始讀取本體後永不完成者,回覆照常送出,`response` 事件則可能不觸發(README〈界限〉第 7 點;沒有關卡之 hapi 亦同).
 - 已知界限:不由關卡監看之串流(`selfGuarded` 之回覆,與使用端以 `attach` 後註冊之 `onPreResponse` 換成者)於送出之前即出錯者,請求可能沒有回覆;同一串流經由兩份不同安裝之本套件交出者不支援(README〈界限〉第 2、4 點).
+- 已知界限:伺服器之 `routes.ext` 與 `server.rules`(或處理函數之 `defaults`)給同一擴充點者,後者不執行也不拋錯:註冊後之設定看不出它曾存在.要拋錯須讀 hapi 非公開之成員(R17 不許增加).已寫於 README〈路由之宣告〉.
+- 已知界限:外部模式之預檢,路徑無法解碼者為 hapi 之 500:落在 hapi 自己之特殊路由,無從得知屬哪一條路由,而其他路由不歸關卡.自建模式為 400.
+- 可由關卡處理而未做:外部模式下,未命中任何路由而帶本體之請求(現由各包裝套件自行處理).範圍請求之 206 與 416 由 hapi 送出,不需要者以 `response: { ranges: false }` 關閉(README〈界限〉第 11 點).
 - 其餘規則皆已套.刻意不套者見規則帳本 R6 之表(物件形式之處理函數、驗證規則物件、伺服器層之預設驗證函數、使用端自己之 `server.ext`).
 - 界限見 README〈界限〉.
-- hapi 升版時須重跑全部測試:出口改寫 `response.source`、`pre[0]` 之位置、特殊路由之流程、`req.mime` 之賦值時機與 `GET`、`HEAD` 不讀本體(規則 R9)、回覆物件之 `_error`、請求物件之 `_lifecycle`、`_reply`、`_setResponse`、`_isReplied` 與特殊路由之 `method` 值 `'_special'`(規則 R17,複查指令亦在該條)皆依賴 hapi 之現行行為(現行依據為 `@hapi/hapi` 21.4.14).
+- hapi 升版時須重跑全部測試:出口改寫 `response.source`、`pre[0]` 之位置、特殊路由之流程、`req.mime` 之賦值時機與 `GET`、`HEAD` 不讀本體(規則 R9)、回覆物件之 `_error`、請求物件之 `_lifecycle`、`_reply`、`_setResponse`、`_isReplied` 與特殊路由之 `method` 值 `'_special'`(規則 R17,複查指令亦在該條)、`route` 事件於註冊當下同步發出(規則 R3)、路由設定之合併次序(規則 R6)皆依賴 hapi 之現行行為(現行依據為 `@hapi/hapi` 21.4.14).
 
 ## 最近一次驗證
 
-- 現行版本:1.0.4.1.0.3 與 1.0.4 只升相依套件,`src` 與 1.0.2 相同(R17、R18;1.0.1 為首次發布,2026-12-24).
-- 晚於 1.0.4(sg1734,2026-12-28;外審 9 條之修正):`src` 42 檔、測試 14 檔.
+- 現行版本:1.0.5.1.0.3 與 1.0.4 只升相依套件,`src` 與 1.0.2 相同(R17、R18;1.0.1 為首次發布,2026-12-24).
+- 晚於 1.0.5(sg1861,2026-12-29;外審 5 條與小改 6 項):`src` 46 檔、測試 14 檔.
+  - 修正:伺服器之 `routes.ext` 外包,`server.rules` 與 `defaults` 之 `ext` 不接受(R3、R6);逐條註冊不掃描全表(R3);README 之失敗表補上不理會失敗之設定.新增:`check`、`log`、`reasonCode`、`nameExternal`、`nameSelfGuarded`、自訂協定之來源、未知路徑之憑證標頭、`logDetail` 於主控台併入摘要.
+  - 整套執行 973 案全數通過(Node 26.15).新測試對 1.0.5 之 `src` 與 README 有 163 案失敗.
+  - 與 1.0.5 並排(13 種設定,共 7,371 格):只有 8 格不同,皆為未知路徑之憑證標頭.
+  - 逐條註冊 1,000 條:約 200 毫秒減為約 140 毫秒(hapi 本身約 90 毫秒).
+  - 機械變異 抽樣 200 項(候選 543 項),198 項被測試抓到,2 項等價.沒有在 Node 24 重跑.
+- 1.0.5(sg1734,2026-12-28;外審 9 條之修正):`src` 42 檔、測試 14 檔.
   - 修正 3 處:`pre`、`ext` 之項目不是純物件者亦外包(R6);`pre` 之 `failAction` 回傳 `h.continue` 者改由關卡回覆並記錄(R5、R6);`funLog`、`logDetail` 只讀一次(R8).README 各表之特殊情形已與實際之狀態碼核對(R14).
   - 整套執行 936 案全數通過(Node 26.15).新增之案對 1.0.4 之 `src` 與 README 有 24 案失敗;各項修正逐一改回,皆有案失敗.
   - 與 1.0.4 並排(六種設定,各 372 格):只有 27 格不同,皆為 README〈Breaking changes〉所列者,沒有由拒收變為放行者.

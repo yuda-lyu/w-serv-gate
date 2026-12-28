@@ -387,12 +387,12 @@ describe('api-source', function() {
             let seen = []
             let defs = { method: 'POST', path: '/items/{id}', gate: 'login', handler: () => 'x' }
             let m = await kit.start({ opt: { allowedOrigins: ['https://a.b'], funLog: (...args) => seen.push(args) }, defs })
-            for (let [method, reason] of [['OPTIONS', 'the path can not be decoded'], ['POST', 'thrown']]) {
+            for (let [method, reason, code] of [['OPTIONS', 'the path can not be decoded', 'badPath'], ['POST', 'thrown', 'thrown']]) {
                 m.results.length = 0
                 seen.length = 0
                 let r = await m.call(method, '/items/mark5f1c%', { headers: preflight })
                 assert.deepEqual([brief(r), r.headers['access-control-allow-origin']], [F400, 'https://a.b'], method)
-                assert.deepEqual([m.results, seen.map((v) => [v[1].kind, v[1].reason, v[1].status])], [[{ gate: null, kind: 'badRequest', status: 400 }], [['badRequest', reason, 400]]], method)
+                assert.deepEqual([m.results, seen.map((v) => [v[1].kind, v[1].reason, v[1].reasonCode, v[1].status])], [[{ gate: null, kind: 'badRequest', status: 400 }], [['badRequest', reason, code, 400]]], method)
                 assert.equal(util.inspect(seen, { showHidden: true, depth: null }).includes('mark5f1c'), false, method)
             }
             m = await kit.start({ opt: { allowedOrigins: ['https://a.b'] }, defs })
@@ -457,6 +457,72 @@ describe('api-source', function() {
             let r = await m.call('GET', '/a')
             assert.deepEqual([r.status, r.headers['access-control-allow-origin'], r.headers['access-control-max-age']], [200, undefined, undefined])
             assert.equal(m.server.table()[0].settings.cors, false)
+        })
+
+    })
+
+    describe('origins of an app that has its own scheme', function() {
+        let APPS = ['app://main', 'capacitor://localhost:8100']
+
+        it('a listed one is allowed on routes, unknown paths and preflight, with CORS headers', async function() {
+            for (let attach of [undefined, { external: true }]) {
+                let m = await kit.start({ attach, opt: { allowedOrigins: [...APPS, 'https://a.b'], funLog: () => {} }, defs: { method: 'POST', path: '/a', gate: 'login', handler: () => 'x' } })
+                for (let origin of APPS) {
+                    let ask = async (method, path, headers) => {
+                        let r = await m.call(method, path, { headers: { ...AUTH, origin, ...headers } })
+                        return [r.status, r.headers['access-control-allow-origin']]
+                    }
+                    assert.deepEqual(await ask('POST', '/a'), [200, origin])
+                    assert.deepEqual(await ask('OPTIONS', '/a', { 'access-control-request-method': 'POST' }), [200, origin])
+                    assert.deepEqual(await ask('POST', '/nope'), [404, attach === undefined ? origin : undefined])
+                }
+            }
+        })
+
+        it('others are still refused, null too', async function() {
+            for (let allowedOrigins of [APPS, [], ['self', ...APPS]]) {
+                let m = await kit.start({ opt: { allowedOrigins, allowedHosts: ['127.0.0.1', 'main'] }, defs: { method: 'POST', path: '/a', gate: 'login', handler: () => 'x' } })
+                for (let origin of ['null', 'self', 'app://other', 'app://main/', 'app://main:80', 'APP://main', 'app://', 'capacitor://localhost', 'file://', '', 'https://main']) {
+                    let r = await m.call('POST', '/a', { headers: { ...AUTH, origin } })
+                    assert.deepEqual([brief(r), r.headers['access-control-allow-origin']], [fail(403, 'forbidden origin', 'badOrigin'), undefined], `${allowedOrigins} ${origin}`)
+                }
+            }
+            //'self'只比對http與https之網頁: 自訂協定之主機與Host相同者不算同源
+            let m = await kit.start({ opt: { allowedOrigins: ['self'], allowedHosts: ['main'] }, defs: { method: 'POST', path: '/a', gate: 'login', handler: () => 'x' } })
+            assert.equal((await m.call('POST', '/a', { headers: { ...AUTH, host: 'main', origin: 'app://main' } })).status, 403)
+            assert.equal((await m.call('POST', '/a', { headers: { ...AUTH, host: 'main', origin: 'http://main' } })).status, 200)
+        })
+
+    })
+
+    describe('a self-built server whose own routes.cors has credentials', function() {
+        let NAMES = ['access-control-allow-origin', 'access-control-allow-credentials', 'access-control-expose-headers']
+        let GOOD = 'https://a.b'
+        let ask = async (cors, allowedOrigins, method, path, headers) => {
+            let m = await kit.start({ serverOpt: { routes: { cors } }, opt: { allowedOrigins, allowedHosts: ['127.0.0.1'] }, defs: { method: 'POST', path: '/a', gate: 'login', handler: () => 'x' } })
+            let r = await m.call(method, path, { headers: { origin: GOOD, ...headers } })
+            return [r.status, ...NAMES.map((k) => r.headers[k])]
+        }
+
+        it('an unknown path and a refused preflight have the same CORS headers as a route', async function() {
+            for (let more of [{}, { additionalExposedHeaders: ['x-a', 'x-b'] }, { exposedHeaders: ['x-c'] }, { exposedHeaders: [] }]) {
+                let cors = { credentials: true, ...more }
+                for (let origins of [[GOOD], '*']) {
+                    let [status, ...route] = await ask(cors, origins, 'POST', '/a')
+                    assert.deepEqual([status, ...route.slice(0, 2)], [401, GOOD, 'true'])
+                    assert.equal(typeof route[2], more.exposedHeaders?.length === 0 ? 'undefined' : 'string') //清單為空時hapi不送此標頭
+                    assert.deepEqual(await ask(cors, origins, 'GET', '/nope'), [404, ...route])
+                    assert.deepEqual(await ask(cors, origins, 'OPTIONS', '/nope', { 'access-control-request-method': 'POST' }), [404, ...route])
+                }
+            }
+        })
+
+        it('a refused origin has none of them, and without credentials only the allowed origin is given', async function() {
+            assert.deepEqual(await ask({ credentials: true }, ['https://c.d'], 'GET', '/nope'), [403, undefined, undefined, undefined])
+            assert.deepEqual(await ask({ credentials: true }, undefined, 'GET', '/nope'), [403, undefined, undefined, undefined])
+            for (let cors of [false, true, { credentials: false }, { maxAge: 5 }]) {
+                assert.deepEqual(await ask(cors, [GOOD], 'GET', '/nope'), [404, GOOD, undefined, undefined])
+            }
         })
 
     })
@@ -719,7 +785,7 @@ describe('api-source', function() {
                 let seen = []
                 let m = await kit.start({ attach, opt: { funLog: (label, safe) => safe.kind && seen.push(safe) }, defs: { method: 'GET', path: '/a', gate: 'login', handler: () => 'x' } })
                 let r = await m.server.inject({ url: 'x://h.test', headers: { host: 'h.test' } })
-                assert.deepEqual([`${r.statusCode} ${r.payload}`, seen], [F400, [{ kind: 'badRequest', reason, status: 400, route: '(no route)' }]])
+                assert.deepEqual([`${r.statusCode} ${r.payload}`, seen], [F400, [{ kind: 'badRequest', reason, reasonCode: 'noPath', status: 400, route: '(no route)' }]])
             }
         })
 

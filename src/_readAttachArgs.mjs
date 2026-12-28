@@ -13,7 +13,7 @@ let KEYS = ['external', 'selfGuarded']
 //isServer, 是否為hapi伺服器: 以關卡所需之公開成員判定(可能為他版本或外掛內之server物件)
 let isServer = (v) => {
     try {
-        return ['route', 'ext', 'table'].every((k) => isfun(v[k])) && Number.isFinite(v.info.started) && isPlainObj(v.settings.routes)
+        return ['route', 'ext', 'table'].every((k) => isfun(v[k])) && ['on', 'removeListener'].every((k) => isfun(v.events[k])) && Number.isFinite(v.info.started) && isPlainObj(v.settings.routes)
     }
     catch (err) {
         return false

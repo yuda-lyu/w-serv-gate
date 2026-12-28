@@ -50,7 +50,7 @@ let RULES = [
  * @param {Object|Array} defs 輸入路由定義物件或其陣列
  * @param {Object} ctx 輸入檢查所需之物件
  * @param {Boolean} ctx.hasCan 輸入是否已給opt.can布林值
- * @param {Object} ctx.server 輸入hapi伺服器物件
+ * @param {Object|null} ctx.server 輸入hapi伺服器物件, null為尚未掛到伺服器, 不檢查伺服器之設定
  * @returns {Array} 回傳定義快照陣列, 各元素含{ gate, method, path, vhost, handler, options }
  */
 function readRouteDefs(defs, { hasCan, server }) {
@@ -90,7 +90,7 @@ function readRouteDefs(defs, { hasCan, server }) {
             fail(`${row.at}.${rule[0]}: must ${rule[2]} (${nameRoute(row)})`)
         }
     }
-    if (rows.length > 0 && server.settings.routes.json.escape === true) {
+    if (rows.length > 0 && server !== null && server.settings.routes.json.escape === true) {
         fail(`server: must not have routes.json.escape (${namesOf(rows)})`)
     }
     return rows

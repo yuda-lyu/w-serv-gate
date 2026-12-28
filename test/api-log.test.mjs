@@ -24,7 +24,7 @@ describe('api-log', function() {
     it('without funLog: the console gets a summary without the error text', async function() {
         let r = await kit.one(boom)
         assert.equal(brief(r), F500)
-        assert.deepEqual(kit.logs, [{ level: 'error', args: ['[w-serv-gate] request failed', { kind: 'handlerError', reason: 'thrown', status: 500, route: 'GET /a', errType: 'RangeError' }] }])
+        assert.deepEqual(kit.logs, [{ level: 'error', args: ['[w-serv-gate] request failed', { kind: 'handlerError', reason: 'thrown', reasonCode: 'thrown', status: 500, route: 'GET /a', errType: 'RangeError' }] }])
     })
 
     it('without funLog: refusals caused by the client are quiet', async function() {
@@ -47,13 +47,13 @@ describe('api-log', function() {
         assert.deepEqual(kit.logs, [])
     })
 
-    it('every refusal by the gate has its own kind, reason, status and route', async function() {
+    it('every refusal by the gate has its own kind, reason, code of the reason, status and route', async function() {
         let seen = []
         let circular = {}
         circular.a = circular
         let get = (path, gate, handler) => ({ method: 'GET', path, gate, handler })
         let m = await kit.start({
-            opt: { allowedHosts: ['127.0.0.1', 'my.test'], can: () => false, funLog: (label, { kind, reason, status, route }) => seen.push([kind, reason, status, route]) },
+            opt: { allowedHosts: ['127.0.0.1', 'my.test'], can: () => false, funLog: (label, { kind, reason, status, route, reasonCode }) => seen.push([kind, reason, status, route, reasonCode]) },
             defs: [
                 get('/a', 'login', () => circular),
                 get('/c', { can: 'x' }, () => 'x'),
@@ -73,17 +73,17 @@ describe('api-log', function() {
         })
         m.server.route({ method: 'GET', path: '/late', handler: () => 'x' })
         let asks = [
-            [['GET', '/a', {}], ['unauthorized', 'no token', 401, 'GET /a']],
-            [['GET', '/a', { headers: { authorization: 'Bearer z' } }], ['unauthorized', 'wrong token', 401, 'GET /a']],
-            [['GET', '/c', { headers: AUTH }], ['forbidden', 'can returned false', 403, 'GET /c']],
-            [['GET', '/a', { headers: { ...AUTH, host: 'evil.test' } }], ['badHost', 'not in the allow list', 403, '(no route)']],
-            [['GET', '/a', { headers: { ...AUTH, host: 'ev il' } }], ['badHost', 'refused by hapi', 403, '(no route)']],
-            [['GET', '/a', { headers: { ...AUTH, origin: 'https://a.b' } }], ['badOrigin', 'not in the allow list', 403, '(no route)']],
-            [['GET', '/late', { headers: AUTH }], ['undeclared', 'the route is not declared', 403, 'GET /late']],
-            [['GET', '/nope', { headers: AUTH }], ['notFound', 'thrown', 404, '(no route)']],
-            [['POST', '/s', { headers: { ...AUTH, 'transfer-encoding': 'chunked' }, body: 'x' }], ['lengthRequired', 'refused by headers', 411, 'POST /s']],
-            [['GET', '/a', { headers: AUTH }], ['badResponse', 'the reply is not serializable', 500, 'GET /a']],
-            [['GET', '/abandon', { headers: AUTH }], ['handlerError', 'thrown', 500, 'GET /abandon']],
+            [['GET', '/a', {}], ['unauthorized', 'no token', 401, 'GET /a', 'noToken']],
+            [['GET', '/a', { headers: { authorization: 'Bearer z' } }], ['unauthorized', 'wrong token', 401, 'GET /a', 'wrongToken']],
+            [['GET', '/c', { headers: AUTH }], ['forbidden', 'can returned false', 403, 'GET /c', 'canFalse']],
+            [['GET', '/a', { headers: { ...AUTH, host: 'evil.test' } }], ['badHost', 'not in the allow list', 403, '(no route)', 'notAllowed']],
+            [['GET', '/a', { headers: { ...AUTH, host: 'ev il' } }], ['badHost', 'refused by hapi', 403, '(no route)', 'hapiRefused']],
+            [['GET', '/a', { headers: { ...AUTH, origin: 'https://a.b' } }], ['badOrigin', 'not in the allow list', 403, '(no route)', 'notAllowed']],
+            [['GET', '/late', { headers: AUTH }], ['undeclared', 'the route is not declared', 403, 'GET /late', 'undeclared']],
+            [['GET', '/nope', { headers: AUTH }], ['notFound', 'thrown', 404, '(no route)', 'thrown']],
+            [['POST', '/s', { headers: { ...AUTH, 'transfer-encoding': 'chunked' }, body: 'x' }], ['lengthRequired', 'refused by headers', 411, 'POST /s', 'badHeaders']],
+            [['GET', '/a', { headers: AUTH }], ['badResponse', 'the reply is not serializable', 500, 'GET /a', 'notSerializable']],
+            [['GET', '/abandon', { headers: AUTH }], ['handlerError', 'thrown', 500, 'GET /abandon', 'thrown']],
         ]
         for (let [ask, row] of asks) {
             seen.length = 0
@@ -110,7 +110,7 @@ describe('api-log', function() {
         await kit.one(() => {
             throw Object.assign(new Error(SECRET), { code: 'ENOENT' })
         })
-        assert.deepEqual(kit.safes()[0], { kind: 'handlerError', reason: 'thrown', status: 500, route: 'GET /a', errType: 'Error', errCode: 'ENOENT' })
+        assert.deepEqual(kit.safes()[0], { kind: 'handlerError', reason: 'thrown', reasonCode: 'thrown', status: 500, route: 'GET /a', errType: 'Error', errCode: 'ENOENT' })
     })
 
     it('the route is its template, not the url, and an unknown path is (no route)', async function() {
@@ -121,15 +121,85 @@ describe('api-log', function() {
         assert.deepEqual(seen, ['GET /items/{id} vhost my.test', '(no route)'])
     })
 
-    it('logDetail true writes the error itself, with the token masked', async function() {
+    it('logDetail true writes the summary and the error itself, with the token masked', async function() {
         await kit.one(boom, { opt: { logDetail: true } })
         assert.equal(kit.logs.length, 1)
-        let [label, detail] = kit.logs[0].args
-        assert.equal(label, '[w-serv-gate] request failed')
-        let text = `${detail.message} ${detail.stack}`
+        let [label, { err, ...others }, ...rest] = kit.logs[0].args
+        assert.deepEqual([kit.logs[0].level, label, others, rest], ['error', '[w-serv-gate] request failed', { kind: 'handlerError', reason: 'thrown', reasonCode: 'thrown', status: 500, route: 'GET /a' }, []])
+        assert.ok(err instanceof Error)
+        let text = `${err.name} ${err.message} ${err.stack} ${util.inspect(kit.logs[0].args)}`
+        assert.equal(text.includes('RangeError'), true)
         assert.equal(text.includes(SECRET), true)
         assert.equal(text.includes(TOKEN), false)
         assert.equal(text.includes('abc123xyz'), false)
+    })
+
+    it('logDetail true writes the summary alone when there is no error, and stays quiet for refusals caused by the client', async function() {
+        let m = await kit.start({ opt: { logDetail: true }, defs: { method: 'GET', path: '/a', gate: 'login', handler: () => 'x' } })
+        m.server.route({ method: 'GET', path: '/late', handler: () => 'x' })
+        assert.deepEqual([(await m.call('GET', '/a')).status, (await m.call('GET', '/late')).status], [401, 403])
+        assert.deepEqual(kit.logs, [{ level: 'error', args: ['[w-serv-gate] request failed', { kind: 'undeclared', reason: 'the route is not declared', reasonCode: 'undeclared', status: 403, route: 'GET /late' }] }])
+    })
+
+    it('logDetail true gives only the name, message, code and place of an error whose data is the request of hapi', async function() {
+        await kit.one((req) => {
+            throw Object.assign(new Error('m1'), { code: 'E1', data: req })
+        }, { opt: { logDetail: true }, req: { headers: { ...AUTH, 'x-mark': 'mark5f1c' } } })
+        let [, { err }] = kit.logs[0].args
+        assert.deepEqual([err.message, err.code, err.data], ['m1', 'E1', undefined])
+        assert.equal(util.inspect(kit.logs, { showHidden: true, depth: null }).includes('mark5f1c'), false)
+    })
+
+    describe('gate.log: a failure that belongs to no request', function() {
+
+        it('without funLog the console gets a summary without the error text, and logDetail true adds the error', function() {
+            let err = Object.assign(new RangeError(`${SECRET} ${TOKEN}`), { code: 'ENOENT' })
+            assert.equal(genGate({ token: TOKEN }, LIMITS).log('cleanFailed', err), undefined)
+            genGate({ token: TOKEN, tag: 'w-x' }, LIMITS).log('cleanFailed')
+            assert.deepEqual(kit.logs, [
+                { level: 'error', args: ['[w-serv-gate] task failed', { kind: 'cleanFailed', errType: 'RangeError', errCode: 'ENOENT' }] },
+                { level: 'error', args: ['[w-x] task failed', { kind: 'cleanFailed' }] },
+            ])
+            kit.logs.length = 0
+            genGate({ token: TOKEN, logDetail: true }, LIMITS).log('cleanFailed', err)
+            let [label, detail] = kit.logs[0].args
+            assert.deepEqual([label, detail.kind, detail.err.message], ['[w-serv-gate] task failed', 'cleanFailed', `${SECRET} ***`])
+        })
+
+        it('funLog gets it with the masked error, and the console gets nothing', function() {
+            let seen = []
+            let gate = genGate({ token: TOKEN, funLog: (...args) => seen.push(args) }, LIMITS)
+            gate.log('cleanFailed', new Error(`${SECRET} ${TOKEN}`))
+            gate.log('cleanFailed')
+            assert.deepEqual(seen.map(([label, safe, detail]) => [label, safe, detail && detail.message]), [
+                ['[w-serv-gate] task failed', { kind: 'cleanFailed', errType: 'Error' }, `${SECRET} ***`],
+                ['[w-serv-gate] task failed', { kind: 'cleanFailed' }, undefined],
+            ])
+            assert.deepEqual(kit.logs, [])
+        })
+
+        it('never throws: a kind that is not a name is unknown, and any value can be given as the error', function() {
+            let unreadable = new Proxy({}, {
+                get() {
+                    throw new Error(SECRET)
+                },
+            })
+            let seen = []
+            let funLog = (label, safe) => {
+                seen.push(safe.kind)
+                throw new Error(SECRET)
+            }
+            let gate = genGate({ token: TOKEN, funLog }, LIMITS)
+            for (let kind of [undefined, null, '', 'a b', SECRET, 5, unreadable, Symbol('x')]) {
+                gate.log(kind, new Error('x'))
+            }
+            for (let err of [undefined, null, 'x', 5, Symbol('x'), unreadable, { data: unreadable }]) {
+                gate.log('ok_1', err)
+            }
+            assert.deepEqual(seen, [...Array(8).fill('unknown'), ...Array(7).fill('ok_1')])
+            assert.deepEqual(kit.logs, [])
+        })
+
     })
 
     it('only exactly true turns logDetail on', async function() {
@@ -159,7 +229,7 @@ describe('api-log', function() {
             await server.start()
             assert.equal(brief(await call(server.info.port, 'GET', '/a', { headers: AUTH })), F500)
             await until(() => kit.logs.length + seen.length > 0, 'the record')
-            assert.deepEqual([seen, kit.safes()], [[], [{ kind: 'handlerError', reason: 'thrown', status: 500, route: 'GET /a', errType: 'RangeError' }]], key)
+            assert.deepEqual([seen, kit.safes()], [[], [{ kind: 'handlerError', reason: 'thrown', reasonCode: 'thrown', status: 500, route: 'GET /a', errType: 'RangeError' }]], key)
             assert.equal(kit.texts().join().includes(SECRET), false)
         }
     })
@@ -173,10 +243,10 @@ describe('api-log', function() {
         assert.deepEqual(kit.logs, [])
         assert.equal(seen.length, 2)
         let [label, safe, detail] = seen[0]
-        assert.deepEqual([label, safe], ['[w-x] request failed', { kind: 'handlerError', reason: 'thrown', status: 500, route: 'GET /a', errType: 'RangeError' }])
+        assert.deepEqual([label, safe], ['[w-x] request failed', { kind: 'handlerError', reason: 'thrown', reasonCode: 'thrown', status: 500, route: 'GET /a', errType: 'RangeError' }])
         assert.equal(detail.message.includes(SECRET), true)
         assert.equal(detail.message.includes(TOKEN), false)
-        assert.deepEqual(seen[1], ['[w-x] request failed', { kind: 'unauthorized', reason: 'no token', status: 401, route: 'GET /a' }])
+        assert.deepEqual(seen[1], ['[w-x] request failed', { kind: 'unauthorized', reason: 'no token', reasonCode: 'noToken', status: 401, route: 'GET /a' }])
     })
 
     it('a funLog that throws or rejects has no effect on the reply', async function() {
@@ -221,8 +291,14 @@ describe('api-log', function() {
             }
         })
         assert.equal(brief(r), F401)
-        assert.deepEqual(seen[0][0], { kind: 'unauthorized', reason: 'verify threw', status: 401, route: 'GET /a', errType: 'TypeError' })
+        assert.deepEqual(seen[0][0], { kind: 'unauthorized', reason: 'verify threw', reasonCode: 'verifyThrew', status: 401, route: 'GET /a', errType: 'TypeError' })
         assert.equal(seen[0][1].message, SECRET)
+    })
+
+    it('a function that returns nothing: the error is the one of hapi, without a name of this package in it', async function() {
+        let seen = []
+        assert.equal(brief(await kit.one(() => undefined, { opt: { funLog: (label, safe, detail) => seen.push(detail.message) } })), F500)
+        assert.deepEqual(seen, [' method did not return a value, a promise, or throw an error'])
     })
 
     it('a token of another header that has spaces is not in the records, and opt.token within it is masked', async function() {
@@ -554,7 +630,7 @@ describe('api-log', function() {
                     await until(() => m.results.length > 0 && seen.length > 0, 'the record')
                     await sleep(20)
                     assert.deepEqual(m.results, [{ gate: 'login', kind: 'aborted', status }])
-                    assert.deepEqual(seen, [['[w-serv-gate] request failed', { kind: 'aborted', reason: aborted[1], status, route: 'GET /a' }]])
+                    assert.deepEqual(seen, [['[w-serv-gate] request failed', { kind: 'aborted', reason: aborted[1], reasonCode: 'connectionEnded', status, route: 'GET /a' }]])
                     assert.equal(util.inspect(seen, { showHidden: true, depth: null }).includes(mark), false)
                 })
             }

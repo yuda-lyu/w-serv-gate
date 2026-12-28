@@ -23,14 +23,18 @@
 ## R3 路由經過關卡之唯一依據是 settings 物件之身分(D2、D6)
 
 - 規則:`gate.route` 註冊完成後,把本批新增之路由之 `settings` 物件登記於 `decls`(WeakMap,settings → 宣告);`gateOf` 只查此登記與 `selfGuarded` 清單,不看 `settings.app`、`pre` 之內容或路徑.`server.table()` 之列與 `req.route` 共用同一 `settings` 物件,而路由物件本身不同,故不可比對路由物件.
+- 規則:本批新增之列由 hapi 公開之 `route` 事件取得(註冊每條時同步發出,所給者即 `server.table()` 之列),`gate.route` 不呼叫 `server.table()`:逐條註冊時,關卡之耗時不隨既有之路由數增加.監聽於註冊前掛上,註冊結束即移除,中途被 hapi 拒絕者亦同(`finally`),此時已註冊之前幾條照常登記.`selfGuarded` 之名稱存為 `Set`.**hapi 升版時須複查**:於套件根執行 `grep -nE "events\.emit\('route'" node_modules/@hapi/hapi/lib/*.js`(1 處),並跑 `api-routes`.
+- 規則:已註冊而不接受之路由(R6 之 `ext`)記於 `refuseds`(WeakSet),不登記於 `decls`:hapi 沒有取消註冊之作法.自建模式因此於啟動檢查列出,啟動後才註冊者回 403;外部模式由 `_genGuard` 於第一步回 403(`routeRefused`).
 - 規則:登記時不可只憑 `needPass`.使用端可於 hapi 之 `route` 事件(註冊當下同步觸發)內複製關卡之路由設定而另行註冊,其 `pre` 與關卡之路由相同,但路由層之擴充點由使用端決定.故另比對該列之方法、路徑與 `vhost` 即該條定義(`namesOf`:外掛內註冊者含外掛之 `prefix`,並以外掛之 `vhost` 取代);不符者不登記,啟動檢查即列出.
 - 規則:每條定義各建一個 `needPass` 置於 `pre[0]`,供註冊後找出本批之路由;處理函數執行前,它比對請求狀態之 `passed` 是否為自己之宣告,不是只看有沒有放行.`{ can }` 於讀取時取副本並凍結.
 - 規則:`vhost` 保留原大小寫(`_textVhost` 只排序與相接):hapi 以 Host 標頭之原文比對,只差大小寫者是另一條路由,不可被 `selfGuarded` 之同名項涵蓋.
 - 規則:列舉伺服器之路由一律經 `listRoutes`(去除重複);`vhost` 取自 `settings.vhost`,hapi 之 Route 實例沒有頂層 `vhost`.
 - 不另加規則:`method` 為 `HEAD` 者由 hapi 拒收(訊息已含方法與路徑),關卡原樣轉出;同一路徑之 `HEAD` 由 `GET` 或 `*` 之路由處理,經同一關卡.
 - 站點:`_genGate` 之 `namesOf`、`gateOf`、`listRoutes`、`checkRoutes`、`table`、`route`.
-- 盤點:`git grep --untracked -nE "decls\.|server\.table\(|\.vhost" -- src`(`decls` 之寫入只有 `route` 內 1 處;`.vhost` 之讀取 3 處:`namesOf`、`table`、`_nameRoute`,皆經 `textVhost`).
-- 測試:`api-routes`〈routes that bypass the gate〉〈selfGuarded〉〈an external server〉(外掛之 `prefix` 與 `vhost`)、`api-checks`〈the gate itself throws〉.
+- 盤點:`git grep --untracked -nE "server\.events\." -- src`(2 列:掛上與移除各 1);`git grep --untracked -nE "refuseds\." -- src`(2 列:寫入與讀取各 1).
+- 盤點:`git grep --untracked -nE "decls\.|server\.table\(|\.vhost" -- src`(`decls` 之寫入只有 `route` 內 1 處;`server.table()` 之呼叫只有 `listRoutes` 內 1 處;`.vhost` 之讀取 3 處:`namesOf`、`table`、`_nameRoute`,皆經 `textVhost`).
+- 規則:啟動檢查不通過者伺服器不啟動,再次呼叫 `server.start()` 亦同(hapi 拒絕).
+- 測試:`api-routes`〈routes that bypass the gate〉〈selfGuarded〉〈an external server〉(外掛之 `prefix` 與 `vhost`)〈extensions that hapi adds while it registers a route〉、a server whose start is refused…、registering routes one by one…、`api-checks`〈the gate itself throws〉.
 
 ## R4 驗證之前不碰本體(D3)
 
@@ -58,12 +62,15 @@
 - 是否已換掉,比對目前回覆之 `source` 是不是本串流,不可比對回覆物件:使用端可把同一串流重新包裝成新回覆,此時仍由它送出,出錯或提早關閉仍須中斷.是否送本體亦取目前回覆之狀態碼:重新包裝者可改為 204、304.
 - 預檢之路徑無法解碼者由 `_isBadPreflight` 判斷而回 `badRequest`:須確實解碼失敗,不可只憑狀態碼,否則使用端擴充點之錯誤會被當成請求端之錯誤.
 - 被關卡拒絕之來源不得得到 CORS 標頭:自建模式之失敗回覆,路由不是 `gate.route` 所註冊者,於 `_genReply` 把 `req.info.cors` 設為不相符,使伺服器層之 `routes.cors` 不起作用.
-- 盤點:`git grep --untracked -nE "h\.response\(|\.takeover\(" -- src`(6 列:`_genReply` 2 列,`_genOutlet` 之 `deny` 與 `stopError` 各 1 列,`_genGuard` 之 `stopOver` 2 列);`git grep --untracked -nE "[^a-zA-Z]deny\(" -- src`(12 處).
+- 盤點:`git grep --untracked -nE "h\.response\(|\.takeover\(" -- src`(6 列:`_genReply` 2 列,`_genOutlet` 之 `deny` 與 `stopError` 各 1 列,`_genGuard` 之 `stopOver` 2 列);`git grep --untracked -nE "[^a-zA-Z]deny\(" -- src`(13 處).
 - 測試:`api-handler`、`api-reply`、`api-body`〈failures of the body…〉;各案以標記字串斷言例外文字不出現於回覆與預設紀錄;離開與換掉回覆之各種組合見 `api-log`〈a client that leaves while the handler runs〉〈an own onPreResponse that answers by itself and returns h.abandon or h.close〉、`api-reply`〈failures after the reply is made〉;標頭送出後以 4xx 之 Boom 出錯者見 `api-reply`〈streams〉;比對路由之前以串流回覆者見 `api-early`〈a stream given as the reply by an own onRequest registered after attach〉;本體時限到期後才到出口者見 `api-body`(reached while an own onPreResponse is still running);失敗回覆送完後才得到例外者見 `api-body`(the limit of the body reached while a failure is being sent).
 
 ## R6 hapi 會執行之使用端函數都要外包
 
 - 規則:使用端函數不可未經外包就交給 hapi.外包後,其任何結果皆能得到回覆,所拋之例外皆先經 `_toHapiError`.
+- 規則:hapi 組成一條路由之設定時,依序合併伺服器之 `routes`、物件形式處理函數之 `defaults`、`server.rules`(各層外掛)、路由之 `options`,後者優先,陣列整個取代.故函數不只來自路由之 `options`,逐一處置見下列第二張表;新增一種來源或 hapi 升版時須重新盤點該表.
+- 規則:伺服器層之 `routes.ext` 由 `_buildRoute` 外包後併入各路由之 `ext`(hapi 於建立伺服器時即複製其函數,事後改寫 `server.settings` 無效);路由自己之同名擴充點整個取代之,與 hapi 相同.不改寫 `server.settings`:不屬關卡之路由仍執行原函數.
+- 規則:註冊時才併入之 `ext`(`server.rules`、`defaults`)無法外包,註冊後由 `_hasOuterExt` 找出(函數不在 `_guardRouteFun` 之 `isGuarded` 名單內者),依 R3 不接受該路由並拋錯.hapi 自己之錯誤優先拋出.
 - 規則:`pre` 與 `ext` 之項目以 hapi 之判準辨認(`_buildRoute` 之 `isItem`:物件而非陣列),逐鍵取出後另組純物件並外包.不可以 `isPlainObj` 辨認:hapi 照收類別之實例,亦讀取原型上之鍵,其函數即沒有外包.型別不合者(如 `ext.onPreHandler` 直接給函數)原樣交出,由 hapi 拒絕.
 - 規則:`pre` 之 `failAction` 回傳 `h.continue` 亦為失敗(`_guardRouteFun` 之 `noContinue`);其餘位置之 `h.continue` 照 hapi 之定義.
 - 規則:`_guardRouteFun` 於交還 hapi 之前先讀一次回傳值之 `pipe`,拋錯者視同函數拋錯;只讀此鍵,其他鍵拋錯者之結果維持 hapi 原本之行為.
@@ -79,12 +86,24 @@
 | `opt.toReply` | `_genReply` 內 try/catch | 已套 |
 | `opt.funLog` | wsemi 之 `getDiag` | 已套 |
 | 物件形式之 `handler`、驗證規則物件(如 Joi) | 無 | 刻意不套:由 hapi 之外掛或驗證套件負責 |
-| 伺服器層 `routes.validate` 之 `headers`、`params`、`query`、`payload`、`state` 預設函數,與使用端自己之 `server.ext` | 無 | 刻意不套:不是經 `gate.route` 給的,屬使用端之伺服器設定 |
+| 伺服器層 `routes.validate`、`server.rules`、`defaults` 之 `headers`、`params`、`query`、`payload`、`state` 驗證函數,與使用端自己之 `server.ext` | 無 | 刻意不套:不是經 `gate.route` 給的,屬使用端之伺服器設定;關卡若於路由明給伺服器層之驗證函數,會蓋掉 `server.rules` 所給者(README〈界限〉) |
 
-- 新增一種可由路由給之函數時,須在上表加一列並於 `api-handler`〈errors that hapi alone can not handle〉之 `places` 加一列.
-- 盤點:`git grep --untracked -nE "guardRouteFun\(|guardInputFun\(|toHapiError\(" -- src`.
+各來源之函數(欄為來源,格為處置):
+
+| 設定 | 路由之 `options` | 伺服器之 `routes` | `server.rules`、處理函數之 `defaults` |
+|---|---|---|---|
+| `ext.onCredentials`、`onPostAuth`、`onPreHandler`、`onPostHandler` | 外包 | 外包 | 不接受:`gate.route` 拋錯;伺服器之 `routes.ext` 已設同一擴充點者由其取代而不執行 |
+| `ext.onPreAuth`、`onPreResponse`、`onPostResponse` | `gate.route` 拒絕(保留給關卡) | `gate.attach` 拒絕 | 由關卡之函數取代,不執行 |
+| `pre` | 外包 | hapi 不收 | 由關卡之 `pre` 取代,不執行 |
+| `validate.failAction`、`response.failAction` | 外包 | 外包 | 由關卡之設定取代,不執行 |
+| `state.failAction`、`payload.failAction` 為函數者 | `gate.route` 拒絕 | 改為 `'error'`,不執行 | 由關卡之設定取代,不執行 |
+| `validate` 之驗證函數 | 外包 | 刻意不套 | 刻意不套 |
+| `handler` | 外包(函數形式) | hapi 不收 | hapi 不收 |
+
+- 新增一種可由路由給之函數時,須在上列第一張表加一列並於 `api-handler`〈errors that hapi alone can not handle〉之 `places` 加一列.
+- 盤點:`git grep --untracked -nE "guardRouteFun\(|guardInputFun\(|toHapiError\(" -- src`(14 列);`git grep --untracked -nE "hasOuterExt\(" -- src`(定義 1,呼叫 1).
 - 盤點:`git grep --untracked -nE "isPlainObj\(" -- src`(12 處:`_readRouteDefs` 6、`_readAttachArgs` 3、`_genReply`、`_readGateOpt` 各 1 皆用於不合即拒收或略過整個物件;`_buildRoute` 1 處判斷伺服器層之 `cors`,不含函數).以它決定「要不要外包」者須為 0 處.
-- 測試:`api-handler`〈errors that hapi alone can not handle〉(18 種例外 × 15 個位置,另有 reject 與回傳兩種交出方式;無法讀取 `pipe` 之物件 × 可回傳物件之 9 個位置)、〈errors of pre, ext and failAction〉(項目之三種形式 × 各位置;要有回傳 `h.abandon` 之案:只拋一般例外者,沒有外包亦得到 500,測不出).
+- 測試:`api-handler`〈errors that hapi alone can not handle〉(18 種例外 × 15 個位置,另有 reject 與回傳兩種交出方式;無法讀取 `pipe` 之物件 × 可回傳物件之 9 個位置)、〈errors of pre, ext and failAction〉(項目之三種形式 × 各位置;要有回傳 `h.abandon` 之案:只拋一般例外者,沒有外包亦得到 500,測不出)、〈extensions that the server gives to all routes by routes.ext〉(4 個擴充點 × 兩種掛載方式 × 各種結果)、`api-routes`〈extensions that hapi adds while it registers a route〉.
 
 ## R7 訊息固定,不含輸入值(V20)
 
@@ -93,12 +112,14 @@
 - `named` 會轉送 `err.message`,只用於包本套件自己之讀取函數,所包者皆為固定訊息.`_toHapiError` 沿用例外之文字,只給使用端自己之 `failAction` 讀取,不送出.
 - `_toSafeError` 讀取 `message` 只供紀錄(R11),不送出.
 - 啟動檢查之訊息以 `attach:` 起首,並寫明設定所屬之函數(`opt.selfGuarded` 與 `opt.external` 屬 `gate.attach`):它於 `server.start()` 時才拋出,只寫鍵名者找不到要改哪裡.
+- `attach` 與啟動檢查之訊息所列之選項名稱可由 `opt.nameExternal`、`opt.nameSelfGuarded` 換成包裝套件自己之名稱(`_genGate` 之 `toNames`):只置換程式常數之部分,路由名稱於置換之後才接上;未給者逐字不變.`opt.nameVerify` 只用於 `usePublic` 之訊息,作法不變.
 - 盤點:`git grep --untracked -nE "err\.message" -- src`(3 處,即上列三者).
 - 測試:`unit-options`〈strict keys〉、`api-routes`〈declarations〉.
 
 ## R8 選項只讀一次,安全類選項嚴格
 
-- 規則:選項只由 `src/_readGateOpt.mjs` 讀取,之後一律用讀取結果;關係到誰能進來者(`token`、`verify`、`can`、`usePublic`、`tokenHeader`、`allowedHosts`、`allowedOrigins`)無效即拋錯,其餘改用預設.未知鍵拋錯.陣列取副本.
+- 規則:選項只由 `src/_readGateOpt.mjs` 讀取,之後一律用讀取結果;關係到誰能進來者(`token`、`verify`、`can`、`usePublic`、`tokenHeader`、`allowedHosts`、`allowedOrigins`)無效即拋錯,其餘(含 `nameVerify`、`nameExternal`、`nameSelfGuarded`)改用預設.未知鍵拋錯.陣列取副本.
+- 規則:只檢查而不註冊之 `gate.check` 與 `gate.route` 共用 `_genGate` 之 `readDefs`,不得另寫檢查;`attach` 之前沒有伺服器,只略過取決於伺服器設定之 `routes.json.escape` 一項.
 - 交給 wsemi `getDiag` 者為讀取結果 `{ funLog, logDetail }`,不可為 `opt`:它自行讀取所收物件之各鍵(含原型上者),直接給 `opt` 即讀第二次.盤點:`git grep --untracked -nE "getDiag\(" -- src`(1 處).
 - `attach` 之參數由 `_readAttachArgs`、路由定義由 `_readRouteDefs`(RULES 表)讀取,做法相同.
 - `createServGate` 與 `attach` 之未知鍵都以 `_hasUnknownKey` 判斷而拋錯;`genFail` 之第四引數只取 `data` 與 `cause`,其他鍵忽略(刻意不套:它在處理失敗時才呼叫,拋錯會蓋掉原本之失敗).
@@ -128,16 +149,21 @@
 - `http`、`https` 等網址只有主機名稱者,`req.path` 為 `/`,依一般路徑處理.`_isNoPath` 之判準為 `req.path` 不是非空字串,或網址可解析而 `req.path` 不含斜線:HTTP/2 之 `:scheme` 不是 http 或 https 時,`:path` 可為沒有主機名稱之網址,其 `req.path` 為非空而不是路徑.網址不能解析者(`req.url` 為 `null`)由 hapi 回 400,外部模式須維持其原本之形狀.
 - 請求行為完整網址而主機與 Host 不同者一律拒絕(`_isOtherTarget`):hapi 以網址內之主機比對 `vhost`,不看 Host 標頭.
 - hapi 因 Host 而回之 400 改為 `badHost`,只限沒有到過關卡 `onRequest` 者(請求狀態之 `entered`);到過者之 400 與 Host 無關.
+- 自訂協定之來源(如 `app://main`)由 `_isAppOrigin` 檢查寫法(網址規則對它不定義來源,`URL.origin` 為字串 `'null'`),請求之 Origin 須與所列者逐字相符.Origin 為 `null` 者只有 `'*'` 才通過:`'null'` 不是可列之值,會送出 `null` 之 `file:`、`blob:`、`data:`、`about:`、`javascript:` 亦不可列.`'self'` 只適用於 http 與 https(`_judgeSource` 之 `isOrigin`),`'self'` 本身不得與 Origin 之文字比對.
+- 特殊路由(未知路徑、被拒之預檢)之失敗回覆,允許之來源才帶 CORS 標頭;伺服器之 `routes.cors.credentials` 成立者另帶 hapi 於一般路由所給之兩個標頭(`_genReply` 之 `setCredentials`,讀公開之 `req.server.settings`;可讀標頭之清單為空時,與 hapi 相同不給第二個).路由之 `options.cors` 不影響特殊路由.
 - 路由之 CORS 只由 `_buildRoute` 之 `buildCors` 決定.外部模式未給 `allowedOrigins` 時,伺服器層有 `routes.cors` 才沿用路由之 `cors`,否則為 `false`:路由只給 `maxAge` 時,hapi 會以預設值對全部來源開放.
-- 盤點:`git grep --untracked -nE "judgeSource\(" -- src`(定義 1,呼叫 3);`git grep --untracked -nE "isNoPath\(" -- src`(定義 1,呼叫 2:自建與外部各 1).
+- 盤點:`git grep --untracked -nE "judgeSource\(" -- src`(定義 1,呼叫 3);`git grep --untracked -nE "isNoPath\(" -- src`(定義 1,呼叫 2:自建與外部各 1);`git grep --untracked -nE "isAppOrigin\(" -- src`(定義 1,呼叫 1).
 - 測試:`api-source`(請求目標見〈a request target without a path〉)、`e2e-origin`(真瀏覽器送出之 Origin).
 
 ## R11 紀錄只經 report,摘要不含請求內容
 
 - 規則:請求之失敗一律經 `src/_genReport.mjs`;`route` 用樣板不用實際網址;例外只以 `errType`、`errCode` 出現於摘要,例外交給 `detail`(經 wsemi `getDiag` 遮罩).屬請求端造成者不寫主控台.
+- 規則:原因只以代碼(`reasonCode`)傳給 `report`,文字(`reason`)只在 `src/_reasons.mjs` 對照;代碼一經發布即不改名,新增者於該檔與 README〈紀錄〉之表各加一列.`attach` 之兩種警告只有代碼(`noVerification`、`externalOnly`),其文字即標籤.
+- 規則:沒有 `funLog` 而 `logDetail` 為 `true` 者,主控台之第二個引數為摘要加 `err`(`getDiag` 於此只印 `detail`,故由 `_genReport` 併入摘要);有 `funLog` 者 `detail` 仍為例外本身.
+- 規則:與請求無關之失敗只經 `gate.log`(`_genReport` 之 `reportTask`),與請求共用 `getDiag` 之 `funLog`、`logDetail` 與遮罩;永不拋錯,種類之格式與 `genFail` 同一判斷(`_isKind`),不合者記為 `unknown` 而不寫出所給之值.
 - 規則:4xx 例外之 `detail` 一律先經 `_toSafeError` 重建,只取 `name`、`message`、`code` 與呼叫位置.採「只交出已知安全之欄位」,不逐一列舉要刪者:hapi 與其解析器會把 cookie、網址、本體之原文附在例外上,種類隨版本而異.5xx 與 `genFail` 之 `cause` 不經此處,但其 `data` 為 hapi 之請求或回覆物件者(hapi 表示離開或送出失敗之例外即是)仍由 `_genReport` 改用 `_toSafeError`:由該物件可取得整個請求.
-- 盤點:`git grep --untracked -nE "console\." -- src`(0 處);`git grep --untracked -nE "toSafeError\(" -- src`(定義 1,呼叫 3:`_genOutlet` 2、`_genReport` 1).
-- 測試:`api-log`〈the content of the request in an error of 4xx is not given to funLog〉(每一種附加屬性一案,另含 5xx 而 `data` 為 hapi 物件者)、`unit-safeError`.
+- 盤點:`git grep --untracked -nE "console\." -- src`(0 處);`git grep --untracked -nE "toSafeError\(" -- src`(定義 1,呼叫 3:`_genOutlet` 2、`_genReport` 1);`git grep --untracked -nE "isKind\(" -- src`(定義 1,呼叫 2);`git grep --untracked -nE "reason: " -- src`(1 處,在 `_genReport`).
+- 測試:`api-log`(every refusal by the gate has its own kind, reason, code…)〈gate.log: a failure that belongs to no request〉、`api-readme`(代碼與 README 之表相同)、`api-log`〈the content of the request in an error of 4xx is not given to funLog〉(每一種附加屬性一案,另含 5xx 而 `data` 為 hapi 物件者)、`unit-safeError`.
 
 ## R12 不依賴平台
 
@@ -163,8 +189,8 @@
 - 規則:斷言不得取決於「幾毫秒內完成」.要判斷適用哪一個時限,於請求開始時設定同長之參考計時器,看記錄當下已到期者(`api-body` 之 `ruler`);要測「之後才完成」者,由測試於收到回覆後放行,不以較長之 `sleep` 代替;等待正向結果用 `until`.固定之 `sleep` 只用於確認「沒有發生」.
 - 規則:預期成功之結果不得與縮短後之時限競爭.本體分段送出而預期收到回覆者,該案之時限放寬為 5000 毫秒;預期為某一種失敗(如 400、413)者亦同,否則較短之 `payload.timeout` 先到期而得 408,較短之寬限則於回覆送完前中斷串流;用戶端中途離開之時點依伺服器端狀態觸發(`call` 之 `leave`),不以毫秒數;斷言伺服器端紀錄(`results`、`logs`)之前,先以 `until` 等其筆數.
 - 規則:斷言不可放在可能一次都不執行之處:寫在 `for await`、`data` 監聽或條件式內者,須另斷言總量(讀到之位元組數、執行之格數)或對每一格都斷言.預期讀到 0 位元組者,另有同一讀法讀得到全部之對照.
-- 盤點:`git grep --untracked -nE "\.ms\b" -- "test/*.test.mjs"`(0 處;用戶端耗時不作斷言).
-- 盤點:`git grep --untracked -nE "\bms: [0-9]+" -- "test/*.test.mjs"`(7 處:分段送出 6 處,預期成功者之時限皆已放寬或該階段沒有短時限;等候上限 1 處,預期沒有回覆).
+- 盤點:`git grep --untracked -nE "\.ms\b" -- "test/*.test.mjs"`(1 處,為分段送出之間隔;用戶端耗時不作斷言).
+- 盤點:`git grep --untracked -nE "\bms: [0-9]+" -- "test/*.test.mjs"`(8 處:分段送出 7 處,預期成功者之時限皆已放寬或該階段沒有短時限;等候上限 1 處,預期沒有回覆).
 - 盤點:`git grep --untracked -nE "Hapi\.server\(" -- test`(gateKit 與 targetServer 各 1 處,其餘為對照用或刻意測無效參數者,須自行關閉).
 
 ## R16 權杖標頭重複者視為沒有權杖
@@ -210,15 +236,15 @@
 
 | 改動 | 測試檔 |
 |---|---|
-| `_readGateOpt`、`_readAttachArgs`、`_hasUnknownKey`、`_genFailMaker` | `unit-options`、`api-log`(`funLog`、`logDetail`) |
-| `_readRouteDefs`、`_buildRoute`、`_nameRoute`、`_textVhost`、`_genGate` | `api-routes`、`api-handler` |
+| `_readGateOpt`、`_readAttachArgs`、`_hasUnknownKey`、`_genFailMaker`、`_isKind` | `unit-options`、`api-log`(`funLog`、`logDetail`、`gate.log`) |
+| `_readRouteDefs`、`_buildRoute`、`_hasOuterExt`、`_nameRoute`、`_textVhost`、`_genGate` | `api-routes`、`api-handler` |
 | `_askCheck`、`_genGuard`(權杖、`verify`、`can`、`stopOver`)、`_readToken`、`_countHeader`、`_genStateOf`、`_isOver` | `api-checks`、`api-log`、`api-early`、`api-body` |
-| `_judgeSource`、`_parseHost`、`_normHost`、`_isOtherTarget`、`_isOrigin`、`_isHostRefused`、`_isBadPreflight`、`_isSpecial`、`_isNoPath` | `api-source`、`unit-options`、`e2e-origin` |
+| `_judgeSource`、`_parseHost`、`_normHost`、`_isOtherTarget`、`_isOrigin`、`_isAppOrigin`、`_isHostRefused`、`_isBadPreflight`、`_isSpecial`、`_isNoPath` | `api-source`、`unit-options`、`e2e-origin` |
 | `_keepReply`、`_holdBody`、`_holdStream`、`_keepClose`、`_genGate` 之 `onRequest`、`onPreAuth` 與 `onPreResponse` | `api-early`、`api-handler`、`api-log`、`api-reply`、`api-body` |
 | `_genBodyTimer`、`_judgeStreamBody`、`_bodyLimits`、`_genReply` 之 `endStream` | `api-body`、`api-limits` |
 | `_guardRouteFun`、`_guardInputFun`、`_toHapiError`、`_readBoom`、`_failOfStatus`、`_failKinds` | `api-handler`、`api-reply` |
 | `_genOutlet`、`_genReply` | `api-handler`、`api-reply`、`api-log`、`api-body`、`api-early` |
-| `_genReport`、`_toSafeError` | `api-log`、`unit-safeError` |
+| `_genReport`、`_reasons`、`_toSafeError` | `api-log`、`unit-safeError`、`api-readme`(代碼表) |
 | README 之範例,與各表所寫之特殊情形 | `api-readme` |
 | `toolg/gDistRollup.mjs`、`src` 之匯入 | `unit-dist` |
 

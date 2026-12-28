@@ -3,6 +3,23 @@ import holdStream from './_holdStream.mjs'
 import toHapiError from './_toHapiError.mjs'
 
 
+//guardeds, 已外包之函數, 供辨認路由上之函數是否皆經外包
+let guardeds = new WeakSet()
+
+
+//markGuarded, 登記並交還外包後之函數
+let markGuarded = (fun) => {
+    guardeds.add(fun)
+    return fun
+}
+
+
+//isGuarded, 是否為guardRouteFun所產生之函數
+export let isGuarded = (fun) => {
+    return guardeds.has(fun)
+}
+
+
 /**
  * 將使用端之路由函數(處理函數、pre、ext、failAction)外包一層, 使其任何結果皆能得到回覆
  *
@@ -19,7 +36,7 @@ function guardRouteFun(fun, onFail, { noContinue = false } = {}) {
     if (!isfun(fun)) {
         return fun
     }
-    return async function (...args) {
+    return markGuarded(async function (...args) { //維持匿名: hapi以函數名稱組成部分錯誤訊息
         let [req, h] = args
         try {
             let r = await fun.apply(this, args)
@@ -39,7 +56,7 @@ function guardRouteFun(fun, onFail, { noContinue = false } = {}) {
         catch (err) {
             return onFail(req, h, toHapiError(err))
         }
-    }
+    })
 }
 
 

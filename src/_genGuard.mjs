@@ -27,7 +27,7 @@ let stopOver = (req, h, { ok }, { released }) => {
 /**
  * 產生路由之關卡函數(掛於路由層之onPreAuth, 早於hapi讀本體)
  *
- * 依序: 來源 → opt.token或opt.verify → opt.can → 串流路由之標頭 → 設本體時限 → 記為已放行; 任一步不通過或拋錯皆回覆失敗, 不讀本體
+ * 依序: 路由沒有被gate.route拒絕 → 來源 → opt.token或opt.verify → opt.can → 串流路由之標頭 → 設本體時限 → 記為已放行; 任一步不通過或拋錯皆回覆失敗, 不讀本體
  *
  * @param {Object} ctx 輸入關卡之內部物件
  * @param {Object} ctx.cfg 輸入選項讀取結果物件
@@ -35,9 +35,10 @@ let stopOver = (req, h, { ok }, { released }) => {
  * @param {Function} ctx.stateOf 輸入取得請求狀態之函數
  * @param {Object} ctx.bodyTimer 輸入本體時限操作物件
  * @param {Function} ctx.deny 輸入拒絕函數
+ * @param {Function} ctx.isRefused 輸入判斷請求是否落在gate.route已拒絕而hapi仍註冊之路由之函數
  * @returns {Function} 回傳函數(decl) => (req, h) => hapi之回覆或h.continue; decl為路由之宣告物件{ gate }, 放行時記於請求狀態之passed
  */
-function genGuard({ cfg, policy, stateOf, bodyTimer, deny }) {
+function genGuard({ cfg, policy, stateOf, bodyTimer, deny, isRefused }) {
     let digest = cfg.token === null ? null : toDigest(cfg.token)
 
     //genArg, 交給檢查函數之引數, 每次新建, 使前一個檢查函數之改寫不影響後一個
@@ -55,16 +56,20 @@ function genGuard({ cfg, policy, stateOf, bodyTimer, deny }) {
             return askCheck('verify', cfg.verify, arg, cfg.checkTimeoutMs)
         }
         let ok = crypto.timingSafeEqual(toDigest(arg.token), digest)
-        return { ok, reason: arg.token === '' ? 'no token' : 'wrong token' }
+        return { ok, reasonCode: arg.token === '' ? 'noToken' : 'wrongToken' }
     }
 
     return (decl) => async (req, h) => {
         let { gate } = decl
         let state = stateOf(req)
         try {
+            if (isRefused(req)) {
+                return deny(req, h, 'undeclared', { reasonCode: 'routeRefused', byServer: true })
+            }
+
             let kind = judgeSource(policy, req)
             if (kind !== '') {
-                return deny(req, h, kind, { reason: 'not in the allow list' })
+                return deny(req, h, kind, { reasonCode: 'notAllowed' })
             }
 
             if (gate !== 'public') {
@@ -89,7 +94,7 @@ function genGuard({ cfg, policy, stateOf, bodyTimer, deny }) {
 
             kind = judgeStreamBody(req)
             if (kind !== '') {
-                return deny(req, h, kind, { reason: 'refused by headers' })
+                return deny(req, h, kind, { reasonCode: 'badHeaders' })
             }
 
             bodyTimer.startRoute(req)
@@ -102,7 +107,7 @@ function genGuard({ cfg, policy, stateOf, bodyTimer, deny }) {
             return h.continue
         }
         catch (err) {
-            return deny(req, h, 'unauthorized', { reason: 'the gate threw', err, byServer: true })
+            return deny(req, h, 'unauthorized', { reasonCode: 'gateThrew', err, byServer: true })
         }
     }
 }

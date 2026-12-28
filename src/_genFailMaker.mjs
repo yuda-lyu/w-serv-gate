@@ -1,6 +1,7 @@
 import getOptReader from 'wsemi/src/getOptReader.mjs'
 import isestr from 'wsemi/src/isestr.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import isKind from './_isKind.mjs'
 
 
 /**
@@ -14,7 +15,7 @@ function genFailMaker(fails) {
         let fail = (text) => {
             throw new Error(`genFail: invalid ${text}`)
         }
-        if (typeof kind !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/i.test(kind)) {
+        if (!isKind(kind)) {
             fail('kind: must be a name of 1 to 64 letters, digits or underscores')
         }
         if (!Number.isInteger(status) || status < 400 || status > 599) {

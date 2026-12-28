@@ -83,6 +83,9 @@ function buildRoute(def, { cfg, policy, server, needPass, throwError, stopError,
     let { ext = {}, pre = [], payload, validate = {}, response = {}, cors, state = {}, ...others } = options
     let base = server.settings.routes
 
+    //userExt, 使用端之擴充點: 伺服器層預設者亦須外包, 故併入路由之設定; 與hapi相同, 路由自己之同名擴充點整個取代伺服器層者
+    let userExt = { ...wrapExt(base.ext || {}, throwError), ...wrapExt(ext, throwError) }
+
     //faState, cookie解析早於驗證, 伺服器預設為函數者不可執行, 改為'error'
     let { failAction: faState = isfun(base.state.failAction) ? 'error' : base.state.failAction } = state
 
@@ -105,7 +108,7 @@ function buildRoute(def, { cfg, policy, server, needPass, throwError, stopError,
             response: { ...response, failAction: faResponse === 'error' ? throwResponse : guardRouteFun(faResponse, throwError) },
             payload: m.toUpperCase() === 'GET' ? payload : { ...payload, failAction: 'error' }, //GET而給了payload者由hapi拒絕
             ext: {
-                ...wrapExt(ext, throwError),
+                ...userExt,
                 onPreAuth: { method: exts.onPreAuth },
                 onPreResponse: { method: exts.onPreResponse },
                 onPostResponse: { method: exts.onPostResponse },

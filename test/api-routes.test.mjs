@@ -1,7 +1,8 @@
 import assert from 'assert/strict'
 import Hapi from '@hapi/hapi'
 import inert from '@hapi/inert'
-import { AUTH, BIN_TYPE, F401, F403, F404, F500, JSON_TYPE, TOKEN, brief, call, fail, throwsWith, until, useKit } from './tools/gateKit.mjs'
+import genGate from '../src/_genGate.mjs'
+import { AUTH, BIN_TYPE, F401, F403, F404, F500, JSON_TYPE, LIMITS, TOKEN, brief, call, fail, throwsWith, until, useKit } from './tools/gateKit.mjs'
 
 
 //規格第3節: 路由之宣告格式; 2.4: 啟動檢查與兩種掛載模式; 2.5: table
@@ -20,8 +21,34 @@ describe('api-routes', function() {
         let expectRefused = async (defs, message, cfg = {}) => {
             let m = await kit.start({ ...cfg, noStart: true })
             throwsWith(() => m.gate.route(defs), message)
+            throwsWith(() => m.gate.check(defs), message) //只檢查者與註冊者為同一檢查
             assert.deepEqual(m.gate.table(), [])
         }
+
+        it('check does what route checks and registers nothing, before and after attach', async function() {
+            let opt = { token: TOKEN, can: () => true }
+            let good = [{ ...raw, gate: 'login' }, { ...raw, path: '/c', gate: { can: 'x' }, options: { pre: [ok] } }]
+            let bad = [...good, { ...raw, path: '/d' }]
+            let message = 'route: invalid defs[2].gate: must be \'public\', \'login\' or { can: a non-empty string } (GET /d)'
+            let gate = genGate(opt, LIMITS)
+            assert.equal(gate.check(good), undefined)
+            assert.equal(gate.check([]), undefined)
+            throwsWith(() => gate.check(bad), message)
+            let server = kit.newServer({ routes: { json: { escape: true } } })
+            gate.attach(server)
+            throwsWith(() => gate.check(good), 'route: invalid server: must not have routes.json.escape (GET /raw, GET /c)') //伺服器之設定於掛上後才檢查得到
+            assert.equal(gate.check([]), undefined)
+
+            let m = await kit.start({ opt, noStart: true })
+            assert.equal(m.gate.check(good), undefined)
+            assert.equal(m.gate.check({ ...raw, gate: 'login', options: { auth: 'nope' } }), undefined) //由hapi檢查者不在內
+            assert.deepEqual([m.gate.table(), m.server.table()], [[], []])
+            m.gate.route(good)
+            assert.deepEqual(m.gate.table().map((v) => v.path), ['/c', '/raw'])
+            await m.server.start()
+            let ask = async (headers) => brief(await call(m.server.info.port, 'GET', '/raw', { headers }))
+            assert.deepEqual([await ask({}), await ask(AUTH)], [F401, '200 reached'])
+        })
 
         it('public, login and { can } decide who can use the route', async function() {
             let m = await kit.start({
@@ -315,6 +342,74 @@ describe('api-routes', function() {
             assert.equal(brief(await m.call('POST', '/raw', { headers: AUTH })), '200 reached')
         })
 
+        describe('extensions that hapi adds while it registers a route', function() {
+            //server.rules與物件形式處理函數之defaults所給之ext, 於註冊時才併入路由; 不接受, 且該路由不可使用
+            let refused = (names) => `route: invalid server: server.rules and the defaults of a handler must not give ext, use options.ext or server.ext (${names})`
+            let genPlaces = (point, method) => {
+                let ext = { [point]: { method } }
+                return {
+                    'server.rules': [(server) => server.rules(() => ({ ext })), ok],
+                    'the defaults of a handler': [(server) => {
+                        server.decorate('handler', 'own', Object.assign(() => ok, { defaults: { ext } }))
+                    }, { own: {} }],
+                }
+            }
+
+            for (let point of ['onCredentials', 'onPostAuth', 'onPreHandler', 'onPostHandler']) {
+                it(`${point}: refused with the routes listed, and the server does not start`, async function() {
+                    for (let [name, [before, handler]] of Object.entries(genPlaces(point, (q, h) => h.continue))) {
+                        let m = await kit.start({ before, noStart: true })
+                        throwsWith(() => m.gate.route([{ ...raw, method: ['GET', 'POST'], handler, gate: 'login' }, { ...raw, path: '/b', handler, gate: 'public' }]), refused('GET /raw, POST /raw, GET /b'))
+                        assert.deepEqual(m.gate.table().map((v) => v.gate), [null, null, null], name)
+                        await assert.rejects(m.server.start(), { message: 'attach: invalid routes: must be registered with gate.route or listed in opt.selfGuarded of gate.attach, use opt.external for a server of others (GET /b, GET /raw, POST /raw)' }, name)
+                    }
+                })
+            }
+
+            for (let [mode, attach, reasonCode] of [['a started self-built server', undefined, 'undeclared'], ['an external server', { external: true }, 'routeRefused']]) {
+                it(`the refused route of ${mode} answers 403, and neither the extension nor the handler is run`, async function() {
+                    let n = 0
+                    let count = () => {
+                        n++
+                        return 'x'
+                    }
+                    for (let [name, [before]] of Object.entries(genPlaces('onPreHandler', count)).slice(0, 1)) {
+                        let seen = []
+                        let m = await kit.start({ attach, before, opt: { funLog: (label, safe) => seen.push([safe.kind, safe.reasonCode, safe.status]) } })
+                        assert.throws(() => m.gate.route({ ...raw, handler: count, gate: 'public' }), { message: refused('GET /raw') })
+                        seen.length = 0 //attach時之提示
+                        assert.deepEqual([brief(await m.call('GET', '/raw')), n, seen], [fail(403, 'forbidden', 'undeclared'), 0, [['undeclared', reasonCode, 403]]], name)
+                        assert.deepEqual(m.results, [{ gate: null, kind: 'undeclared', status: 403 }], name)
+                    }
+                })
+            }
+
+            it('rules of the server also apply to a gate of a plugin', async function() {
+                let server = kit.newServer()
+                server.rules(() => ({ ext: { onPreHandler: { method: (q, h) => h.continue } } }))
+                let gate = genGate({ token: TOKEN, funLog: () => {} }, LIMITS)
+                await assert.rejects(server.register({
+                    name: 'p',
+                    register: (s) => {
+                        gate.attach(s, { external: true })
+                        gate.route({ ...raw, gate: 'login' })
+                    },
+                }, { routes: { prefix: '/p' } }), { message: refused('GET /p/raw') })
+            })
+
+            it('when hapi refuses a later one of the batch, its message is thrown and the earlier ones are still refused', async function() {
+                let m = await kit.start({ attach: { external: true }, opt: { funLog: () => {} }, before: (server) => server.rules((...args) => args[1].path === '/raw' ? { ext: { onPreHandler: { method: ok } } } : null) })
+                assert.throws(() => m.gate.route([{ ...raw, path: '/good', gate: 'public' }, { ...raw, gate: 'public' }, { ...raw, gate: 'public' }]), /New route \/raw conflicts with existing \/raw/)
+                assert.deepEqual([brief(await m.call('GET', '/good')), brief(await m.call('GET', '/raw'))], ['200 reached', fail(403, 'forbidden', 'undeclared')])
+            })
+
+            it('rules that give no ext are accepted', async function() {
+                let m = await kit.start({ before: (server) => server.rules(() => ({ tags: ['x'], validate: { query: () => ({ v: 1 }) } })), defs: { ...raw, gate: 'login', handler: (q) => q.query } })
+                assert.equal(brief(await m.call('GET', '/raw', { headers: AUTH })), '200 {"v":1}')
+            })
+
+        })
+
         it('an object handler such as directory works and is guarded', async function() {
             let dir = new URL('./tools', import.meta.url)
             let m = await kit.start({
@@ -379,7 +474,7 @@ describe('api-routes', function() {
                 assert.equal(n, 0)
                 await until(() => m.results.length > 0 && kit.logs.length > 0)
                 assert.deepEqual(m.results, [{ gate: null, kind: 'undeclared', status: 403 }])
-                assert.deepEqual(kit.safes(), [{ kind: 'undeclared', reason: 'the route is not declared', status: 403, route: 'GET /raw' }])
+                assert.deepEqual(kit.safes(), [{ kind: 'undeclared', reason: 'the route is not declared', reasonCode: 'undeclared', status: 403, route: 'GET /raw' }])
                 assert.deepEqual(m.gate.table().map((v) => v.gate), ['login', null])
             })
         }
@@ -473,6 +568,33 @@ describe('api-routes', function() {
                 assert.deepEqual([(await m.call('GET', '/log')).status, brief(await m.call('GET', '/log', { headers: AUTH })), brief(await m.call('GET', '/pub'))], [401, '200 reached', '200 reached'])
             })
         }
+
+        it('a server whose start is refused does not start when it is called again', async function() {
+            let m = await kit.start({ defs: base, noStart: true })
+            m.server.route(raw)
+            await assert.rejects(m.server.start(), /^Error: attach: invalid routes: .* \(GET \/raw\)$/)
+            for (let k of ['start', 'initialize', 'start']) {
+                await assert.rejects(m.server[k](), Error, k)
+                assert.deepEqual([m.server.info.started, m.server.listener.listening], [0, false], k)
+            }
+        })
+
+        it('registering routes one by one does not read the whole table, and leaves no listener', async function() {
+            let m = await kit.start({ noStart: true })
+            let n = 0
+            let table = m.server.table
+            m.server.table = (...args) => {
+                n++
+                return table.apply(m.server, args)
+            }
+            for (let i = 0; i < 20; i++) {
+                m.gate.route({ ...base, path: `/r${i}` })
+            }
+            assert.throws(() => m.gate.route({ ...base, path: '/r3' }), /conflicts with existing/)
+            assert.deepEqual([n, m.server.events.hasListeners('route')], [0, false])
+            m.server.table = table
+            assert.deepEqual([m.gate.table().length, m.gate.table().every((v) => v.gate === 'login')], [20, true])
+        })
 
         it('changing settings.app or the returned table does not change who can use a route', async function() {
             let m = await kit.start({ opt: { can: ({ name }) => name === 'free' }, defs: { ...base, gate: { can: 'x' } } })
@@ -759,7 +881,7 @@ describe('api-routes', function() {
                 '[w-serv-gate] no verification is set, anyone who can connect can use this service; set opt.token or opt.verify to require it',
                 '[w-serv-gate] the gate only guards its own routes on the given server',
             ])
-            assert.deepEqual(seen.map((v) => v[1]), [{}, {}]) //第二引數恆為物件, 可直接取其各鍵
+            assert.deepEqual(seen.map((v) => v[1]), [{ reasonCode: 'noVerification' }, { reasonCode: 'externalOnly' }]) //第二引數恆為物件, 可直接取其各鍵
             assert.deepEqual(kit.texts(), [])
         })
 

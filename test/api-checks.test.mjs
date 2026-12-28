@@ -122,8 +122,9 @@ describe('api-checks', function() {
                 it(`${name} is refused`, async function() {
                     let r = await kit.one(ok, { gate, opt: { [key]: fun, checkTimeoutMs: 60 } })
                     assert.deepEqual([brief(r), r.n, r.result], [reply, 0, { gate, kind, status }])
-                    let logs = kit.safes().map((v) => [v.kind, v.reason, v.status, v.route])
-                    assert.deepEqual(logs, byServer ? [[kind, `${key} ${reason}`, status, 'GET /a']] : [])
+                    let code = { 'threw': 'Threw', 'is not finished in time': 'Timeout' }[reason] || 'BadValue'
+                    let logs = kit.safes().map((v) => [v.kind, v.reason, v.reasonCode, v.status, v.route])
+                    assert.deepEqual(logs, byServer ? [[kind, `${key} ${reason}`, `${key}${code}`, status, 'GET /a']] : [])
                     assert.equal(kit.texts().join().includes(SECRET), false)
                 })
             }
@@ -321,7 +322,7 @@ describe('api-checks', function() {
             it(`answers 401 on a route with ${JSON.stringify(gate)}`, async function() {
                 let r = await kit.one(ok, { gate, opt: { can: () => true }, after: breakRaw })
                 assert.deepEqual([brief(r), r.n, r.result], [F401, 0, { gate, kind: 'unauthorized', status: 401 }])
-                assert.deepEqual(kit.safes(), [{ kind: 'unauthorized', reason: 'the gate threw', status: 401, route: 'GET /a', errType: 'TypeError' }])
+                assert.deepEqual(kit.safes(), [{ kind: 'unauthorized', reason: 'the gate threw', reasonCode: 'gateThrew', status: 401, route: 'GET /a', errType: 'TypeError' }])
             })
         }
 
@@ -365,7 +366,7 @@ describe('api-checks', function() {
             let opt = { funLog: (label, safe) => seen.push([label, safe]) }
             await kit.one(ok, { opt, req: { headers: {} } })
             await kit.one(ok, { opt, req: { headers: { authorization: 'Bearer wrong-one' } } })
-            assert.deepEqual(seen, ['no token', 'wrong token'].map((reason) => ['[w-serv-gate] request failed', { kind: 'unauthorized', reason, status: 401, route: 'GET /a' }]))
+            assert.deepEqual(seen, [['no token', 'noToken'], ['wrong token', 'wrongToken']].map(([reason, reasonCode]) => ['[w-serv-gate] request failed', { kind: 'unauthorized', reason, reasonCode, status: 401, route: 'GET /a' }]))
         })
 
         it('a repeated token header counts as no token', async function() {

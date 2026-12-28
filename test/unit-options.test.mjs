@@ -7,7 +7,7 @@ import { throwsWith } from './tools/gateKit.mjs'
 //規格2.1、2.4、2.5: 選項與引數之檢測, 訊息逐字相符且不含輸入值
 
 
-let KEYS = 'token, verify, can, usePublic, nameVerify, tokenHeader, checkTimeoutMs, allowedHosts, allowedOrigins, toReply, tag, funLog, logDetail'
+let KEYS = 'token, verify, can, usePublic, nameVerify, nameExternal, nameSelfGuarded, tokenHeader, checkTimeoutMs, allowedHosts, allowedOrigins, toReply, tag, funLog, logDetail'
 let SECRET = 'secret-value'
 let ok = () => true
 let throwing = (key) => Object.defineProperty({}, key, {
@@ -30,7 +30,7 @@ describe('unit-options', function() {
             ['usePublic', 'a boolean', ['true', 1, 0, '', {}]],
             ['tokenHeader', 'an HTTP header name', ['', 'a b', 'x:y', 'x\n', '標頭', 5, ['x-a']]],
             ['allowedHosts', 'a non-empty array of host names', [[], 'a.b', [''], ['a.b', 5], ['http://a.b'], ['a b'], ['*.a.b'], ['a.b:123456'], [undefined], [' a.b'], ['[:::::]'], ['[1.2.3.4]'], ['[::1'], ['a.b:65536'], ['1.2.3.4.5'], ['999.1.1.1'], {}, new Array(1)]],
-            ['allowedOrigins', '\'*\' or an array of \'self\' and origins like https://a.b:8080', ['https://a.b', 'self', ['*'], ['null'], ['https://a.b/'], ['https://a.b/x'], ['https://*.a.b'], ['http://a b'], ['HTTPS://A.B'], ['https://a.b:443'], [5], {}, true, new Array(1)]],
+            ['allowedOrigins', '\'*\' or an array of \'self\' and origins like https://a.b:8080', ['https://a.b', 'self', ['*'], ['null'], ['https://a.b/'], ['https://a.b/x'], ['https://*.a.b'], ['http://a b'], ['HTTPS://A.B'], ['https://a.b:443'], [5], {}, true, new Array(1), ['app://'], ['app://main/'], ['app://main/x'], ['App://main'], ['app://Main'], ['app://*'], ['app://a@main'], ['app://main:99999'], ['app://main:'], ['app:main'], ['app'], ['//main'], ['1app://main'], ['app://main\n'], ['app://主機'], ['file://'], ['file://a'], ['blob://a'], ['data://a'], ['about://a'], ['javascript://a']]],
         ]
         for (let [key, desc, bads] of rows) {
             it(`${key}: an invalid value throws the fixed message without the value`, function() {
@@ -64,6 +64,7 @@ describe('unit-options', function() {
                 { token: 'a', allowedOrigins: [] },
                 { token: 'a', allowedOrigins: ['https://a.b:8080', 'http://127.0.0.1', 'http://[::1]:3000'] },
                 { token: 'a', allowedOrigins: ['self', 'https://a.b'], allowedHosts: ['a.b'] },
+                { token: 'a', allowedOrigins: ['app://main', 'app://.', 'capacitor://localhost', 'ionic://localhost:8100', 'x-my.app+1://a_b-c', 'chrome-extension://abcdefghijklmnop'] },
             ]
             for (let opt of goods) {
                 assert.equal(typeof createServGate(opt).attach, 'function', JSON.stringify(opt))
@@ -74,9 +75,11 @@ describe('unit-options', function() {
 
     describe('createServGate: loose keys', function() {
 
-        it('an invalid value of nameVerify, checkTimeoutMs, toReply, tag, funLog and logDetail does not throw', function() {
+        it('an invalid value of nameVerify, nameExternal, nameSelfGuarded, checkTimeoutMs, toReply, tag, funLog and logDetail does not throw', function() {
             let rows = {
                 nameVerify: ['', 5, {}],
+                nameExternal: ['', 5, {}],
+                nameSelfGuarded: ['', 5, {}],
                 checkTimeoutMs: [0, -1, 1.5, NaN, Infinity, 'x', '', 2147483648, {}],
                 toReply: ['x', {}, 1],
                 tag: ['', 5, {}],
@@ -173,7 +176,7 @@ describe('unit-options', function() {
         it('a second argument is ignored: the body limits are not a public option', function() {
             assert.equal(createServGate.length, 1)
             let gate = createServGate({ token: 'a' }, { grace: 1, special: 1, discard: 1 })
-            assert.deepEqual(Object.keys(gate), ['attach', 'route', 'table', 'tokenOf', 'resultOf', 'genFail'])
+            assert.deepEqual(Object.keys(gate), ['attach', 'route', 'check', 'table', 'tokenOf', 'resultOf', 'genFail', 'log'])
         })
 
     })
@@ -264,6 +267,39 @@ describe('unit-options', function() {
         it('a server default of another extension point is accepted', function() {
             let server = Hapi.server({ routes: { ext: { onPreHandler: { method: (req, h) => h.continue } } } })
             assert.equal(createServGate({ token: 'a' }).attach(server), undefined)
+        })
+
+        it('nameExternal and nameSelfGuarded are used in all the messages of attach', async function() {
+            let given = { nameExternal: 'opt.server', nameSelfGuarded: 'opt.external.routes $&' } //置換只做一次, 名稱內之文字原樣呈現
+            let item = { method: 'GET', path: '/opt.external' }
+            let attach = async (names, opt, setup = () => {}) => {
+                let server = Hapi.server()
+                try {
+                    createServGate({ token: 'a', ...names }).attach(server, opt)
+                    setup(server)
+                    await server.initialize()
+                }
+                catch (err) {
+                    return err.message
+                }
+            }
+            //[attach之選項, 註冊路由, 未給名稱之訊息, 給了兩個名稱之訊息, 只給nameExternal之訊息]
+            let own = (server) => server.route({ ...item, handler: ok })
+            let rows = [
+                [{ external: 1 }, undefined, 'invalid opt.external: must be a boolean', 'invalid opt.server: must be a boolean', 'invalid opt.server: must be a boolean'],
+                [{ selfGuarded: 1 }, undefined, 'invalid opt.selfGuarded: must be an array of { method, path, vhost }', 'invalid opt.external.routes $&: must be an array of { method, path, vhost }', 'invalid opt.selfGuarded: must be an array of { method, path, vhost }'],
+                [{ external: true, selfGuarded: [item] }, undefined, 'invalid opt.selfGuarded: must not be used together with opt.external', 'invalid opt.external.routes $&: must not be used together with opt.server', 'invalid opt.selfGuarded: must not be used together with opt.server'],
+                [{}, own, 'invalid routes: must be registered with gate.route or listed in opt.selfGuarded of gate.attach, use opt.external for a server of others (GET /opt.external)', 'invalid routes: must be registered with gate.route or listed in opt.external.routes $&, use opt.server for a server of others (GET /opt.external)', 'invalid routes: must be registered with gate.route or listed in opt.selfGuarded of gate.attach, use opt.server for a server of others (GET /opt.external)'],
+                [{ selfGuarded: [item] }, undefined, 'invalid opt.selfGuarded of gate.attach: must be registered routes (GET /opt.external)', 'invalid opt.external.routes $&: must be registered routes (GET /opt.external)', 'invalid opt.selfGuarded of gate.attach: must be registered routes (GET /opt.external)'],
+                [{ x: 1 }, undefined, 'invalid opt: must only have keys external, selfGuarded', 'invalid opt: must only have keys external, selfGuarded', 'invalid opt: must only have keys external, selfGuarded'],
+            ]
+            for (let [opt, setup, ...messages] of rows) {
+                let outs = []
+                for (let names of [{}, given, { nameExternal: given.nameExternal }]) {
+                    outs.push(await attach(names, opt, setup))
+                }
+                assert.deepEqual(outs, messages.map((v) => `attach: ${v}`))
+            }
         })
 
         it('a failed attach leaves the gate and the server unchanged', function() {

@@ -50,7 +50,7 @@ function judgeSource({ hosts, origins, external }, req) {
     if (origins === null) {
         return external ? '' : 'badOrigin'
     }
-    if (isOrigin(origin) && origins.includes(origin)) {
+    if (origin !== 'self' && origins.includes(origin)) { //清單各項除'self'外, 皆已於讀取選項時檢查為來源文字
         return ''
     }
     if (origins.includes('self') && isSameHost(origin, host)) {

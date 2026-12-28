@@ -23,12 +23,12 @@ import toSafeError from './_toSafeError.mjs'
 function genOutlet({ stateOf, report, reply, fails }) {
 
     //deny, 關卡自己決定之失敗: 記錄後回覆; 回覆已先行交出者(使用端先註冊之非同步onPreAuth進行中), 此失敗不採用, 亦不記錄
-    let deny = (req, h, kind, { reason, err, byServer = false, can }) => {
+    let deny = (req, h, kind, { reasonCode, err, byServer = false, can }) => {
         if (isLate(req)) {
             return h.response('').takeover()
         }
         let fail = { kind, ...failKinds[kind], can }
-        report(req, { ...fail, reason, err, byServer })
+        report(req, { ...fail, reasonCode, err, byServer })
         return reply(req, h, fail)
     }
 
@@ -44,23 +44,23 @@ function genOutlet({ stateOf, report, reply, fails }) {
         let { status, headers, cause } = readBoom(err)
         let own = fails.get(err) || fails.get(cause) //cause: 已凍結者由toHapiError包成新例外
         if (own !== undefined) {
-            return { fail: own, headers: {}, log: { ...own, reason: 'genFail', err: own.cause, byServer: own.status >= 500 } }
+            return { fail: own, headers: {}, log: { ...own, reasonCode: 'genFail', err: own.cause, byServer: own.status >= 500 } }
         }
 
         let fail = failOfStatus(status)
         let byServer = fail.status >= 500
         let detail = byServer ? cause : toSafeError(err)
-        return { fail, headers, log: { ...fail, reason: isTimeUp(req, status) ? 'timeout.server reached' : 'thrown', err: cause, detail, byServer } }
+        return { fail, headers, log: { ...fail, reasonCode: isTimeUp(req, status) ? 'serverTimeout' : 'thrown', err: cause, detail, byServer } }
     }
 
     //replyFail, 例外改為固定回覆
     let replyFail = (req, h, err) => {
         let { fail, headers, log } = readFail(req, err)
         if (fail.status === 400 && isSpecial(req) && !stateOf(req).entered && isHostRefused(req)) {
-            return deny(req, h, 'badHost', { reason: 'refused by hapi' })
+            return deny(req, h, 'badHost', { reasonCode: 'hapiRefused' })
         }
         if (fail.kind === 'handlerError' && isBadPreflight(req)) { //hapi之例外訊息含請求之路徑, 不交給紀錄
-            return deny(req, h, 'badRequest', { reason: 'the path can not be decoded' })
+            return deny(req, h, 'badRequest', { reasonCode: 'badPath' })
         }
         report(req, log)
         return reply(req, h, fail, headers)
@@ -73,7 +73,7 @@ function genOutlet({ stateOf, report, reply, fails }) {
 
     //reportLate, 請求結束後才得到之例外: hapi不再理會, 只記錄
     let reportLate = (req, err) => {
-        report(req, { ...readFail(req, err).log, reason: 'thrown after the request is over' })
+        report(req, { ...readFail(req, err).log, reasonCode: 'thrownLate' })
     }
 
     //throwError, 使用端函數失敗之處置: 拋出後由hapi交給onPreResponse
@@ -97,7 +97,7 @@ function genOutlet({ stateOf, report, reply, fails }) {
     //reportUnsent, 記錄送出失敗
     let reportUnsent = (req, err) => {
         let detail = readBoom(err).status >= 500 ? err : toSafeError(err)
-        report(req, { kind: 'sendFailed', status: 500, reason: 'the reply can not be sent', err, detail, byServer: true })
+        report(req, { kind: 'sendFailed', status: 500, reasonCode: 'notSent', err, detail, byServer: true })
     }
 
     //watchStream, 回覆串流未讀完即關閉或出錯者主動中斷: hapi會正常結束回覆(HTTP/2含出錯)而使請求端把不完整之內容當成完整; 開始輸送前即出錯者(如加密cookie或非同步之onPreResponse尚未完成), hapi則不回覆而使請求懸置
@@ -137,7 +137,7 @@ function genOutlet({ stateOf, report, reply, fails }) {
                 return
             }
             stateOf(req).kind = 'sendFailed'
-            report(req, { kind: 'sendFailed', status: req.response.statusCode, reason: 'the stream is closed before its end', byServer: true })
+            report(req, { kind: 'sendFailed', status: req.response.statusCode, reasonCode: 'streamClosed', byServer: true })
             cut()
         })
     }
@@ -147,7 +147,7 @@ function genOutlet({ stateOf, report, reply, fails }) {
         let res = req.response
         let src = res.source
         if (src.errored || src.destroyed || src.readableEnded) {
-            return deny(req, h, 'badResponse', { reason: 'the stream is already ended', err: src.errored || undefined, byServer: true })
+            return deny(req, h, 'badResponse', { reasonCode: 'streamEnded', err: src.errored || undefined, byServer: true })
         }
         watchStream(req, res, hasLate)
         return h.continue
@@ -187,7 +187,7 @@ function genOutlet({ stateOf, report, reply, fails }) {
                 res.settings.stringify = null
             }
             catch (err) {
-                return deny(req, h, 'badResponse', { reason: 'the reply is not serializable', err, byServer: true })
+                return deny(req, h, 'badResponse', { reasonCode: 'notSerializable', err, byServer: true })
             }
         }
 
@@ -280,7 +280,7 @@ function genOutlet({ stateOf, report, reply, fails }) {
             if (res.isBoom && status !== leftStatus(req) && !isTimeUp(req, status)) {
                 reportLate(req, res)
             }
-            report(req, { kind, status: leftStatus(req), reason: 'the connection is ended before the reply is sent', byServer: false })
+            report(req, { kind, status: leftStatus(req), reasonCode: 'connectionEnded', byServer: false })
         }
     }
 

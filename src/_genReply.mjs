@@ -43,15 +43,27 @@ function genReply({ cfg, policy, stateOf, report, isOwn }) {
                 return toText(cfg.toReply({ kind, status, msg, can, data }))
             }
             catch (err) {
-                report(req, { kind, status, reason: 'toReply failed', err, byServer: true })
+                report(req, { kind, status, reasonCode: 'toReplyFailed', err, byServer: true })
             }
         }
         try {
             return toText(Object.keys(data).length > 0 ? { ...base, data } : base)
         }
         catch (err) {
-            report(req, { kind, status, reason: 'data is not serializable', err, byServer: true })
+            report(req, { kind, status, reasonCode: 'dataNotSerializable', err, byServer: true })
             return toText(base)
+        }
+    }
+
+    //setCredentials, 伺服器層之routes.cors設credentials者, 補上hapi於一般路由所給之兩個標頭: 缺第一個時, 瀏覽器不把帶憑證之請求之回覆交給網頁
+    let setCredentials = (req, res) => {
+        let { cors } = req.server.settings.routes
+        if (cors && cors.credentials) {
+            res.header('access-control-allow-credentials', 'true')
+            let names = [...cors.exposedHeaders, ...cors.additionalExposedHeaders].join(',')
+            if (names !== '') { //與hapi相同, 清單為空時不給
+                res.header('access-control-expose-headers', names)
+            }
         }
     }
 
@@ -69,6 +81,7 @@ function genReply({ cfg, policy, stateOf, report, isOwn }) {
         if (origins === '*' || origins.includes(origin)) {
             res.header('access-control-allow-origin', origin)
             res.vary('origin')
+            setCredentials(req, res)
         }
     }
 

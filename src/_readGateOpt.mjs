@@ -4,13 +4,14 @@ import isestr from 'wsemi/src/isestr.mjs'
 import isfun from 'wsemi/src/isfun.mjs'
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
 import hasUnknownKey from './_hasUnknownKey.mjs'
+import isAppOrigin from './_isAppOrigin.mjs'
 import isOrigin from './_isOrigin.mjs'
 import normHost from './_normHost.mjs'
 import parseHost from './_parseHost.mjs'
 
 
 //KEYS, 可用之鍵; 其餘一律拒絕, 因安全類選項拼錯而被忽略時, 伺服器會少一道檢查而沒有人知道
-let KEYS = ['token', 'verify', 'can', 'usePublic', 'nameVerify', 'tokenHeader', 'checkTimeoutMs', 'allowedHosts', 'allowedOrigins', 'toReply', 'tag', 'funLog', 'logDetail']
+let KEYS = ['token', 'verify', 'can', 'usePublic', 'nameVerify', 'nameExternal', 'nameSelfGuarded', 'tokenHeader', 'checkTimeoutMs', 'allowedHosts', 'allowedOrigins', 'toReply', 'tag', 'funLog', 'logDetail']
 
 
 //isToken, 1至4096個可見ASCII字元, 無空白
@@ -38,7 +39,7 @@ let toOrigins = (v) => {
         return v
     }
     let origins = Array.isArray(v) ? Array.from(v) : null
-    return origins !== null && origins.every((x) => x === 'self' || isOrigin(x)) ? origins : null
+    return origins !== null && origins.every((x) => x === 'self' || isOrigin(x) || isAppOrigin(x)) ? origins : null
 }
 
 
@@ -99,6 +100,8 @@ function readGateOpt(opt) {
         allowedHosts,
         allowedOrigins,
         nameVerify: rd('nameVerify', 'opt.token or opt.verify', isestr),
+        nameExternal: rd('nameExternal', 'opt.external', isestr),
+        nameSelfGuarded: rd('nameSelfGuarded', 'opt.selfGuarded', isestr),
         checkTimeoutMs: rd.int('checkTimeoutMs', 10000, { min: 1, use: 'timer' }),
         toReply: rd('toReply', null, isfun),
         tag: rd('tag', 'w-serv-gate', isestr),

@@ -165,7 +165,7 @@ describe('api-reply', function() {
         it('an error in the middle: the connection is ended and it is logged once', async function() {
             let r = await kit.one(part((s) => s.destroy(new Error(SECRET))))
             assert.deepEqual([r.status, r.body, r.cut, r.result], [200, 'part', 'ECONNRESET', { gate: 'login', kind: 'sendFailed', status: 500 }])
-            assert.deepEqual(kit.safes(), [{ kind: 'sendFailed', reason: 'the reply can not be sent', status: 500, route: 'GET /a', errType: 'Error' }])
+            assert.deepEqual(kit.safes(), [{ kind: 'sendFailed', reason: 'the reply can not be sent', reasonCode: 'notSent', status: 500, route: 'GET /a', errType: 'Error' }])
             noSecret(r)
         })
 
@@ -187,7 +187,7 @@ describe('api-reply', function() {
         it('closed before its end: the connection is ended, so the client does not take it as whole', async function() {
             let r = await kit.one(part((s) => s.destroy()))
             assert.deepEqual([r.status, r.body, r.cut, r.result], [200, 'part', 'ECONNRESET', { gate: 'login', kind: 'sendFailed', status: 499 }])
-            assert.deepEqual(kit.safes(), [{ kind: 'sendFailed', reason: 'the stream is closed before its end', status: 200, route: 'GET /a' }])
+            assert.deepEqual(kit.safes(), [{ kind: 'sendFailed', reason: 'the stream is closed before its end', reasonCode: 'streamClosed', status: 200, route: 'GET /a' }])
         })
 
         it('already ended, closed or broken: 500, and it is logged once', async function() {
@@ -250,7 +250,7 @@ describe('api-reply', function() {
                 }
                 let r = await kit.one(() => s, { options: { ext: { onPostHandler: { method } } } })
                 assert.deepEqual([brief(r), r.result.kind], [F500_REPLY, 'badResponse'])
-                assert.deepEqual(kit.safes(), [{ kind: 'badResponse', reason: 'the stream is already ended', status: 500, route: 'GET /a', ...(hasErr ? { errType: 'Error' } : {}) }])
+                assert.deepEqual(kit.safes(), [{ kind: 'badResponse', reason: 'the stream is already ended', reasonCode: 'streamEnded', status: 500, route: 'GET /a', ...(hasErr ? { errType: 'Error' } : {}) }])
                 noSecret(r)
             }
         })
@@ -635,7 +635,7 @@ describe('api-reply', function() {
                     await until(() => m.results.length > 0 && kit.logs.length > 0, name)
                     await sleep(20)
                     assert.deepEqual(m.results, [{ gate: 'login', kind: 'sendFailed', status: 500 }], name)
-                    assert.deepEqual(kit.safes(), [{ kind: 'sendFailed', reason: 'the reply can not be sent', status: 500, route: 'GET /a', errType: 'Error', errCode: 'ENOENT' }], name)
+                    assert.deepEqual(kit.safes(), [{ kind: 'sendFailed', reason: 'the reply can not be sent', reasonCode: 'notSent', status: 500, route: 'GET /a', errType: 'Error', errCode: 'ENOENT' }], name)
                 }
             })
 

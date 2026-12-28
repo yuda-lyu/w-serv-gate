@@ -57,7 +57,7 @@ function genBodyTimer({ stateOf, limits, report }) {
             report(req, {
                 kind: 'bodyTimeout',
                 status: req.route.settings.response.disconnectStatusCode,
-                reason: 'the body is not received in time',
+                reasonCode: 'bodyNotReceived',
                 byServer: false,
             })
         }

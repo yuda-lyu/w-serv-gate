@@ -157,7 +157,7 @@ describe('api-body', function() {
         it('chunked over maxBytes: the connection is ended', async function() {
             let r = await post(ok, { payload: { maxBytes: 1000 }, req: { headers: { ...bin, 'transfer-encoding': 'chunked' }, body: 'x'.repeat(5000) } })
             assert.deepEqual([r.status, r.n, r.result], ['ECONNRESET', 0, { gate: 'login', kind: 'aborted', status: 499 }])
-            assert.deepEqual(logs, [{ kind: 'aborted', reason: 'the connection is ended before the reply is sent', status: 499, route: 'POST /a' }])
+            assert.deepEqual(logs, [{ kind: 'aborted', reason: 'the connection is ended before the reply is sent', reasonCode: 'connectionEnded', status: 499, route: 'POST /a' }])
         })
 
         it('a client that leaves while sending', async function() {
@@ -177,7 +177,7 @@ describe('api-body', function() {
                 let r = await post(ok, { gate, payload: { timeout: TIMEOUT }, req: stalled })
                 assert.deepEqual([r.status, r.n, r.result], ['ECONNRESET', 0, { gate, kind: 'bodyTimeout', status: 499 }])
                 assert.deepEqual(at, [ROUTE_LIMIT])
-                assert.deepEqual(logs, [{ kind: 'bodyTimeout', reason: 'the body is not received in time', status: 499, route: 'POST /a' }])
+                assert.deepEqual(logs, [{ kind: 'bodyTimeout', reason: 'the body is not received in time', reasonCode: 'bodyNotReceived', status: 499, route: 'POST /a' }])
             }
         })
 
@@ -240,7 +240,7 @@ describe('api-body', function() {
                     await until(() => m.results.length > 0, `the result, ${name}`)
                     await sleep(50)
                     assert.deepEqual([brief(r), m.results], [reply, [{ gate: 'login', kind: 'bodyTimeout', status: 499 }]], name)
-                    assert.deepEqual(logs.filter((v) => v.kind !== undefined), [{ kind: 'bodyTimeout', reason: 'the body is not received in time', status: 499, route: 'POST /a' }], name)
+                    assert.deepEqual(logs.filter((v) => v.kind !== undefined), [{ kind: 'bodyTimeout', reason: 'the body is not received in time', reasonCode: 'bodyNotReceived', status: 499, route: 'POST /a' }], name)
                 }
             })
         }
@@ -302,7 +302,7 @@ describe('api-body', function() {
                 let r = await m.call(method, path, { ...stalled, headers: { ...stalled.headers, 'origin': 'https://a.b', 'access-control-request-method': 'POST' } })
                 assert.equal(r.status, 'ECONNRESET')
                 assert.equal(at[0], LIMITS.special)
-                assert.deepEqual(logs[0], { kind: 'bodyTimeout', reason: 'the body is not received in time', status: 499, route: '(no route)' })
+                assert.deepEqual(logs[0], { kind: 'bodyTimeout', reason: 'the body is not received in time', reasonCode: 'bodyNotReceived', status: 499, route: '(no route)' })
             }
         })
 
@@ -529,7 +529,7 @@ describe('api-body', function() {
                 assert.deepEqual([brief(r), r.n, r.headers.connection], [F411, 0, 'close'])
                 assert.equal(r.result.kind, 'lengthRequired')
             }
-            assert.deepEqual(logs[0], { kind: 'lengthRequired', reason: 'refused by headers', status: 411, route: 'POST /a' })
+            assert.deepEqual(logs[0], { kind: 'lengthRequired', reason: 'refused by headers', reasonCode: 'badHeaders', status: 411, route: 'POST /a' })
         })
 
         it('content-encoding: 415 and the connection is closed', async function() {
@@ -979,7 +979,7 @@ describe('api-body', function() {
             }
             assert.equal(req.rstCode, 8)
             assert.deepEqual(m.results.map((v) => v.kind), ['unavailable'])
-            assert.deepEqual(logs, [{ kind: 'unavailable', reason: 'timeout.server reached', status: 503, route: 'POST /a', errType: 'Error' }])
+            assert.deepEqual(logs, [{ kind: 'unavailable', reason: 'timeout.server reached', reasonCode: 'serverTimeout', status: 503, route: 'POST /a', errType: 'Error' }])
         })
 
         it('a body that is refused while the client sends it whole: the reply ends normally, with one response event and one record', async function() {

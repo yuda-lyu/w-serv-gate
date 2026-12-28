@@ -198,6 +198,72 @@ describe('api-handler', function() {
             }
         })
 
+        describe('extensions that the server gives to all routes by routes.ext', function() {
+            //與寫在路由之options.ext者相同: 失敗依失敗表回覆並記錄一筆, 正常者依hapi之定義執行
+            let anyAuth = (server) => {
+                server.auth.scheme('any', () => ({ authenticate: (q, h) => h.authenticated({ credentials: {} }) }))
+                server.auth.strategy('any', 'any')
+            }
+            let odd = {
+                ...bads,
+                'throws a frozen error': () => {
+                    throw Object.freeze(new Error(SECRET))
+                },
+                'returns an error': () => new Error(SECRET),
+            }
+            let modes = { 'a self-built server': undefined, 'an external server': { external: true } }
+
+            //[擴充點, 處理函數執行次數]
+            for (let [point, n] of [['onCredentials', 0], ['onPostAuth', 0], ['onPreHandler', 0], ['onPostHandler', 1]]) {
+                for (let [mode, attach] of Object.entries(modes)) {
+                    it(`${point} of ${mode}: 500 handlerError with one record`, async function() {
+                        for (let [name, method] of Object.entries(odd)) {
+                            let seen = []
+                            let r = await kit.one(ok, {
+                                attach,
+                                before: anyAuth,
+                                serverOpt: { routes: { ext: { [point]: { method } } } },
+                                options: { auth: 'any' },
+                                opt: { funLog: (label, safe) => seen.push([safe.kind, safe.reasonCode, safe.status, safe.route]) },
+                            })
+                            assert.deepEqual([brief(r), r.n, r.result], [F500, n, { gate: 'login', kind: 'handlerError', status: 500 }], name)
+                            assert.deepEqual(seen.filter(([kind]) => kind !== undefined), [['handlerError', 'thrown', 500, 'GET /a']], name)
+                            noSecret(r)
+                        }
+                    })
+                }
+            }
+
+            it('those that do not fail run in order with their own bind, and options.ext of the route replaces the same point', async function() {
+                let seen = []
+                let mark = (name) => function(q, h) {
+                    seen.push([name, this?.id])
+                    return h.continue
+                }
+                let ext = {
+                    onPostAuth: { method: mark('server onPostAuth') },
+                    onPreHandler: [{ method: [mark('server 1'), mark('server 2')], options: { bind: { id: 5 } } }, { method: mark('server 3') }],
+                }
+                let r = await kit.one(ok, { serverOpt: { routes: { ext } } })
+                assert.deepEqual([brief(r), seen], ['200 reached', [['server onPostAuth', undefined], ['server 1', 5], ['server 2', 5], ['server 3', undefined]]])
+                seen.length = 0
+                r = await kit.one(ok, { serverOpt: { routes: { ext } }, options: { ext: { onPreHandler: { method: mark('route'), options: { bind: { id: 7 } } } } } })
+                assert.deepEqual([brief(r), seen], ['200 reached', [['server onPostAuth', undefined], ['route', 7]]])
+                r = await kit.one(ok, { serverOpt: { routes: { ext: { onPreHandler: { method: (q, h) => h.response('stop').code(409).takeover() } } } } })
+                assert.deepEqual([brief(r), r.n, r.result.kind], ['409 stop', 0, ''])
+                assert.deepEqual(kit.logs, [])
+            })
+
+            it('the routes that are not of the gate keep the functions given by the server', async function() {
+                let method = (q, h) => h.continue
+                let m = await kit.start({ attach: { external: true }, serverOpt: { routes: { ext: { onPreHandler: { method } } } }, before: (server) => server.route({ method: 'GET', path: '/own', handler: ok }), defs: { method: 'GET', path: '/a', gate: 'login', handler: ok } })
+                let funOf = (path) => m.server.table().find((v) => v.path === path).settings.ext.onPreHandler[0].method[0]
+                assert.deepEqual([funOf('/own') === method, funOf('/a') === method, m.server.settings.routes.ext.onPreHandler[0].method[0] === method], [true, false, true])
+                kit.logs.length = 0 //attach時之提示
+            })
+
+        })
+
         it('pre and ext given in any form work as hapi defines', async function() {
             //assign、options與failAction於各種形式皆生效, 與純物件相同
             for (let to of [(o) => o, ...Object.values(items)]) {
@@ -503,7 +569,7 @@ describe('api-handler', function() {
                     kit.logs.length = 0
                     let r = await kit.one(make === null ? give : ok, { options: make === null ? {} : make(give) })
                     assert.deepEqual([brief(r), r.n, r.result], [F500, n, { gate: 'login', kind: 'handlerError', status: 500 }])
-                    assert.deepEqual(kit.safes(), [{ kind: 'handlerError', reason: 'thrown', status: 500, route: 'GET /a', errType: 'TypeError' }])
+                    assert.deepEqual(kit.safes(), [{ kind: 'handlerError', reason: 'thrown', reasonCode: 'thrown', status: 500, route: 'GET /a', errType: 'TypeError' }])
                     noSecret(r)
                 }
             })
@@ -766,8 +832,8 @@ describe('api-handler', function() {
                 await until(() => kit.logs.length > 1, name)
                 await sleep(20)
                 assert.deepEqual(kit.safes(), [
-                    { kind: 'unavailable', reason: 'timeout.server reached', status: 503, route: 'GET /a', errType: 'Error' },
-                    { kind: 'handlerError', reason: 'thrown after the request is over', status: 500, route: 'GET /a', errType: 'RangeError' },
+                    { kind: 'unavailable', reason: 'timeout.server reached', reasonCode: 'serverTimeout', status: 503, route: 'GET /a', errType: 'Error' },
+                    { kind: 'handlerError', reason: 'thrown after the request is over', reasonCode: 'thrownLate', status: 500, route: 'GET /a', errType: 'RangeError' },
                 ], name)
                 assert.deepEqual([r.m.results.length, n], [1, 0], name)
                 noSecret(r)
@@ -803,7 +869,7 @@ describe('api-handler', function() {
             }
             let r = await kit.one(handler)
             assert.deepEqual([brief(r), r.result], ['503 {"err":"chrome is not open","code":"CHROME_NOT_OPEN","data":{"retry":"after_recovery"}}', { gate: 'login', kind: 'CHROME_NOT_OPEN', status: 503 }])
-            assert.deepEqual(kit.safes(), [{ kind: 'CHROME_NOT_OPEN', reason: 'genFail', status: 503, route: 'GET /a', errType: 'TypeError' }])
+            assert.deepEqual(kit.safes(), [{ kind: 'CHROME_NOT_OPEN', reason: 'genFail', reasonCode: 'genFail', status: 503, route: 'GET /a', errType: 'TypeError' }])
             noSecret(r)
             await kit.one(handler, { opt: { funLog: (label, safe, detail) => seen.push(detail) } })
             assert.equal(seen[0].message, SECRET)
@@ -818,7 +884,7 @@ describe('api-handler', function() {
                 let r = await kit.one(make(status))
                 assert.deepEqual([brief(r), kit.logs.length], [fail(status, 'm', 'x'), n])
             }
-            assert.deepEqual(kit.safes(), [{ kind: 'x', reason: 'genFail', status: 599, route: 'GET /a' }])
+            assert.deepEqual(kit.safes(), [{ kind: 'x', reason: 'genFail', reasonCode: 'genFail', status: 599, route: 'GET /a' }])
         })
 
         it('works when thrown by pre, ext and failAction, and when returned', async function() {
@@ -907,7 +973,7 @@ describe('api-handler', function() {
                     throw gate.genFail('conflict', 409, 'x', { data })
                 })
                 assert.equal(brief(r), fail(409, 'x', 'conflict'))
-                assert.deepEqual(kit.safes().map((v) => v.reason), ['data is not serializable'])
+                assert.deepEqual(kit.safes().map((v) => [v.reason, v.reasonCode]), [['data is not serializable', 'dataNotSerializable']])
             }
         })
 
@@ -949,7 +1015,7 @@ describe('api-handler', function() {
                     kit.logs.length = 0
                     let r = await kit.one((q, h, gate) => send(lock(gate.genFail('busy', 503, 'try later', { data: { sec: 5 }, cause: new TypeError(SECRET) }))))
                     assert.deepEqual([brief(r), r.result], ['503 {"err":"try later","code":"busy","data":{"sec":5}}', { gate: 'login', kind: 'busy', status: 503 }], lock.name)
-                    assert.deepEqual(kit.safes(), [{ kind: 'busy', reason: 'genFail', status: 503, route: 'GET /a', errType: 'TypeError' }])
+                    assert.deepEqual(kit.safes(), [{ kind: 'busy', reason: 'genFail', reasonCode: 'genFail', status: 503, route: 'GET /a', errType: 'TypeError' }])
                     noSecret(r)
                 }
             }
@@ -1034,7 +1100,7 @@ describe('api-handler', function() {
             it(`${name}: the built-in shape is used and it is logged`, async function() {
                 let r = await kit.one(ok, { opt: { toReply }, req: { headers: {} } })
                 assert.equal(brief(r), F401)
-                assert.deepEqual(kit.safes().map((v) => [v.kind, v.reason, v.status]), [['unauthorized', 'toReply failed', 401]])
+                assert.deepEqual(kit.safes().map((v) => [v.kind, v.reason, v.reasonCode, v.status]), [['unauthorized', 'toReply failed', 'toReplyFailed', 401]])
                 noSecret(r)
             })
         }

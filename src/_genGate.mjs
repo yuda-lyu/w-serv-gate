@@ -7,7 +7,9 @@ import genOutlet from './_genOutlet.mjs'
 import genReply from './_genReply.mjs'
 import genReport from './_genReport.mjs'
 import genStateOf from './_genStateOf.mjs'
+import hasOuterExt from './_hasOuterExt.mjs'
 import holdBody from './_holdBody.mjs'
+import isKind from './_isKind.mjs'
 import isNoPath from './_isNoPath.mjs'
 import isSpecial from './_isSpecial.mjs'
 import judgeSource from './_judgeSource.mjs'
@@ -21,13 +23,13 @@ import readToken from './_readToken.mjs'
 import textVhost from './_textVhost.mjs'
 
 
-//named, 執行fun, 拋錯時於訊息前加上所屬函數之名稱
-let named = (name, fun) => {
+//named, 執行fun, 拋錯時於訊息前加上所屬函數之名稱; toText為訊息之轉換函數
+let named = (name, fun, toText = (v) => v) => {
     try {
         return fun()
     }
     catch (err) {
-        throw new Error(`${name}: ${err.message}`)
+        throw new Error(`${name}: ${toText(err.message)}`)
     }
 }
 
@@ -45,30 +47,36 @@ let namesOf = ({ method, path, vhost }, plugin) => {
  *
  * @param {Object} opt 輸入選項物件, 見createServGate
  * @param {Object} limits 輸入本體時限物件{ grace, special, discard }, 毫秒; createServGate固定給_bodyLimits, 測試給較短者
- * @returns {Object} 回傳關卡物件{ attach, route, table, tokenOf, resultOf, genFail }
+ * @returns {Object} 回傳關卡物件{ attach, route, check, table, tokenOf, resultOf, genFail, log }
  */
 function genGate(opt, limits) {
     let cfg = named('createServGate', () => readGateOpt(opt))
     let { funLog, logDetail } = cfg //getDiag自行讀取所收物件之各鍵(含原型上者), 故只交出讀取結果, 不交出opt
-    let diag = getDiag({ funLog, logDetail }, { secrets: cfg.token === null ? [] : [cfg.token], safeKeys: ['kind', 'reason', 'route', 'status'] })
+    let diag = getDiag({ funLog, logDetail }, { secrets: cfg.token === null ? [] : [cfg.token], safeKeys: ['kind', 'reason', 'reasonCode', 'route', 'status'] })
 
     let server = null
-    let selfNames = [] //selfGuarded各路由之名稱
+    let selfNames = new Set() //selfGuarded各路由之名稱
     let decls = new WeakMap() //gate.route所註冊之路由之settings物件 → 宣告; 路由是否經過關卡之唯一依據
+    let refuseds = new WeakSet() //gate.route所拒絕而hapi已註冊(沒有取消註冊之作法)之路由之settings物件
     let policy = { hosts: cfg.allowedHosts, origins: cfg.allowedOrigins, external: false }
 
     let fails = new WeakMap()
     let stateOf = genStateOf()
-    let report = genReport({ cfg, diag })
+    let { report, reportTask } = genReport({ cfg, diag })
     let isOwn = (req) => decls.has(req.route.settings)
     let reply = genReply({ cfg, policy, stateOf, report, isOwn })
     let bodyTimer = genBodyTimer({ stateOf, limits, report })
     let { deny, throwError, stopError, outlet, watchOnly, afterSend, resultOf } = genOutlet({ stateOf, report, reply, fails })
-    let genRouteGuard = genGuard({ cfg, policy, stateOf, bodyTimer, deny })
+    let isRefused = (req) => refuseds.has(req.route.settings)
+    let genRouteGuard = genGuard({ cfg, policy, stateOf, bodyTimer, deny, isRefused })
+
+    //toNames, gate.attach之錯誤訊息所列之選項名稱, 改為包裝本套件者所給之名稱; 只用於程式常數, 不用於含路由名稱之部分
+    let names = { external: cfg.nameExternal, selfGuarded: cfg.nameSelfGuarded }
+    let toNames = (msg) => msg.replace(/opt\.(external|selfGuarded)( of gate\.attach)?/g, (m, key) => names[key] === `opt.${key}` ? m : names[key])
 
     //gateOf, 路由之宣告; 以settings物件之身分辨認(server.table()之列與req.route共用同一settings), 故以複製之設定另行註冊者或改寫settings.app皆不能冒充
     let gateOf = (route) => {
-        return decls.get(route.settings) || (selfNames.includes(nameRoute(route)) ? 'selfGuarded' : null)
+        return decls.get(route.settings) || (selfNames.has(nameRoute(route)) ? 'selfGuarded' : null)
     }
 
     //listRoutes, 伺服器上實際註冊之全部路由; hapi對有多個vhost之路由會重複列出, 故去除重複
@@ -81,18 +89,18 @@ function genGate(opt, limits) {
         let rows = listRoutes()
         let bads = rows.filter((r) => gateOf(r) === null).map(nameRoute)
         if (bads.length > 0) {
-            throw new Error(`attach: invalid routes: must be registered with gate.route or listed in opt.selfGuarded of gate.attach, use opt.external for a server of others (${bads.join(', ')})`)
+            throw new Error(`${toNames('attach: invalid routes: must be registered with gate.route or listed in opt.selfGuarded of gate.attach, use opt.external for a server of others')} (${bads.join(', ')})`)
         }
-        let names = rows.map(nameRoute)
-        let losts = selfNames.filter((v) => !names.includes(v))
+        let olds = new Set(rows.map(nameRoute))
+        let losts = [...selfNames].filter((v) => !olds.has(v))
         if (losts.length > 0) {
-            throw new Error(`attach: invalid opt.selfGuarded of gate.attach: must be registered routes (${losts.join(', ')})`)
+            throw new Error(`${toNames('attach: invalid opt.selfGuarded of gate.attach: must be registered routes')} (${losts.join(', ')})`)
         }
     }
 
     //denyNoPath, 請求目標不含路徑者, 比對路由之前即拒絕
     let denyNoPath = (req, h) => {
-        return deny(req, h, 'badRequest', { reason: 'the request target has no path' })
+        return deny(req, h, 'badRequest', { reasonCode: 'noPath' })
     }
 
     //guardServer, 自建伺服器: 關卡負責整個伺服器, 含未知路徑、預檢與未宣告之路由
@@ -111,7 +119,7 @@ function genGate(opt, limits) {
             }
             let kind = judgeSource(policy, req)
             if (kind !== '') {
-                return deny(req, h, kind, { reason: 'not in the allow list' })
+                return deny(req, h, kind, { reasonCode: 'notAllowed' })
             }
             if (isNoPath(req)) {
                 return denyNoPath(req, h)
@@ -122,7 +130,7 @@ function genGate(opt, limits) {
         srv.ext('onPreAuth', (req, h) => {
             let gate = gateOf(req.route)
             if (gate === null) {
-                return deny(req, h, 'undeclared', { reason: 'the route is not declared', byServer: true })
+                return deny(req, h, 'undeclared', { reasonCode: 'undeclared', byServer: true })
             }
             if (gate === 'selfGuarded') { //關卡之路由於放行時處理, 見_genGuard
                 holdBody(req)
@@ -160,16 +168,25 @@ function genGate(opt, limits) {
                 guardServer(srv)
             }
             server = srv
-            selfNames = selfGuarded.map(nameRoute)
+            selfNames = new Set(selfGuarded.map(nameRoute))
             policy.external = external
-        })
-        let safe = cfg.funLog !== null ? {} : undefined //funLog之第二引數恆為物件, 使用端可直接取其各鍵
+        }, toNames)
+        let warn = (text, reasonCode) => {
+            diag(`[${cfg.tag}] ${text}`, cfg.funLog !== null ? { reasonCode } : undefined, undefined, 'warn') //主控台只有一行文字
+        }
         if (cfg.usePublic) {
-            diag(`[${cfg.tag}] no verification is set, anyone who can connect can use this service; set ${cfg.nameVerify} to require it`, safe, undefined, 'warn')
+            warn(`no verification is set, anyone who can connect can use this service; set ${cfg.nameVerify} to require it`, 'noVerification')
         }
         if (policy.external) {
-            diag(`[${cfg.tag}] the gate only guards its own routes on the given server`, safe, undefined, 'warn')
+            warn('the gate only guards its own routes on the given server', 'externalOnly')
         }
+    }
+
+    let readDefs = (defs) => readRouteDefs(defs, { hasCan: cfg.can !== null, server })
+
+    //check, 只檢查路由定義而不註冊; 與route為同一檢查, attach之前亦可使用
+    let check = (defs) => {
+        readDefs(defs)
     }
 
     let route = (defs) => {
@@ -179,7 +196,7 @@ function genGate(opt, limits) {
 
         //整批先檢查並組成完, 才開始註冊
         let owns = new Map() //needPass函數 → 其定義, 供註冊後找出各路由
-        let routes = readRouteDefs(defs, { hasCan: cfg.can !== null, server }).flatMap((def) => {
+        let routes = readDefs(defs).flatMap((def) => {
 
             let decl = { gate: def.gate }
 
@@ -197,19 +214,39 @@ function genGate(opt, limits) {
             return buildRoute(def, { cfg, policy, server, needPass, throwError, stopError, exts })
         })
 
-        let olds = new Set(server.table())
+        //news, 本次註冊之各路由, 由hapi之route事件取得(註冊每條時同步發出, 所給者即server.table()之列); 不比對整個server.table(), 使逐條註冊之耗時不隨既有之路由數增加
+        let news = []
+        let onRoute = (row) => news.push(row)
+        let bads = []
+        server.events.on('route', onRoute)
         try {
             server.route(routes)
         }
         finally { //中途被hapi拒絕時, 前面幾條已註冊
-            for (let row of server.table().filter((v) => !olds.has(v))) {
+            server.events.removeListener('route', onRoute)
+            for (let row of news) {
                 let [first = {}] = row.settings.pre || []
                 let def = owns.get(first.method)
-                if (def !== undefined && namesOf(def, server.realm.modifiers.route).includes(nameRoute(row))) {
+                if (def === undefined || !namesOf(def, server.realm.modifiers.route).includes(nameRoute(row))) {
+                    continue
+                }
+                if (hasOuterExt(row.settings)) {
+                    refuseds.add(row.settings)
+                    bads.push(nameRoute(row))
+                }
+                else {
                     decls.set(row.settings, def.gate)
                 }
             }
         }
+        if (bads.length > 0) {
+            throw new Error(`route: invalid server: server.rules and the defaults of a handler must not give ext, use options.ext or server.ext (${bads.join(', ')})`)
+        }
+    }
+
+    //log, 與請求無關之失敗(如定時工作)之紀錄; 於使用端之例外處理內呼叫, 故永不拋錯
+    let log = (kind, err) => {
+        reportTask(isKind(kind) ? kind : 'unknown', err)
     }
 
     let table = () => {
@@ -222,10 +259,12 @@ function genGate(opt, limits) {
     return {
         attach,
         route,
+        check,
         table,
         tokenOf: (req) => readToken(req, cfg.tokenHeader),
         resultOf: (req) => ({ gate: gateOf(req.route), ...resultOf(req) }),
         genFail: genFailMaker(fails),
+        log,
     }
 }
 

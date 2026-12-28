@@ -29,7 +29,7 @@
 <nav >
     
     
-    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#askCheck">askCheck</a></li><li><a href="global.html#bodyLimits">bodyLimits</a></li><li><a href="global.html#buildRoute">buildRoute</a></li><li><a href="global.html#countHeader">countHeader</a></li><li><a href="global.html#createServGate">createServGate</a></li><li><a href="global.html#failKinds">failKinds</a></li><li><a href="global.html#failOfStatus">failOfStatus</a></li><li><a href="global.html#genBodyTimer">genBodyTimer</a></li><li><a href="global.html#genFailMaker">genFailMaker</a></li><li><a href="global.html#genGate">genGate</a></li><li><a href="global.html#genGuard">genGuard</a></li><li><a href="global.html#genOutlet">genOutlet</a></li><li><a href="global.html#genReply">genReply</a></li><li><a href="global.html#genReport">genReport</a></li><li><a href="global.html#genStateOf">genStateOf</a></li><li><a href="global.html#guardInputFun">guardInputFun</a></li><li><a href="global.html#guardRouteFun">guardRouteFun</a></li><li><a href="global.html#hasUnknownKey">hasUnknownKey</a></li><li><a href="global.html#holdBody">holdBody</a></li><li><a href="global.html#holdStream">holdStream</a></li><li><a href="global.html#isBadPreflight">isBadPreflight</a></li><li><a href="global.html#isHostRefused">isHostRefused</a></li><li><a href="global.html#isNoPath">isNoPath</a></li><li><a href="global.html#isOrigin">isOrigin</a></li><li><a href="global.html#isOtherTarget">isOtherTarget</a></li><li><a href="global.html#isOver">isOver</a></li><li><a href="global.html#isSpecial">isSpecial</a></li><li><a href="global.html#judgeSource">judgeSource</a></li><li><a href="global.html#judgeStreamBody">judgeStreamBody</a></li><li><a href="global.html#keepClose">keepClose</a></li><li><a href="global.html#keepReply">keepReply</a></li><li><a href="global.html#nameRoute">nameRoute</a></li><li><a href="global.html#normHost">normHost</a></li><li><a href="global.html#parseHost">parseHost</a></li><li><a href="global.html#readAttachArgs">readAttachArgs</a></li><li><a href="global.html#readBoom">readBoom</a></li><li><a href="global.html#readGateOpt">readGateOpt</a></li><li><a href="global.html#readRouteDefs">readRouteDefs</a></li><li><a href="global.html#readToken">readToken</a></li><li><a href="global.html#textVhost">textVhost</a></li><li><a href="global.html#toHapiError">toHapiError</a></li><li><a href="global.html#toSafeError">toSafeError</a></li></ul>
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#askCheck">askCheck</a></li><li><a href="global.html#bodyLimits">bodyLimits</a></li><li><a href="global.html#buildRoute">buildRoute</a></li><li><a href="global.html#countHeader">countHeader</a></li><li><a href="global.html#createServGate">createServGate</a></li><li><a href="global.html#failKinds">failKinds</a></li><li><a href="global.html#failOfStatus">failOfStatus</a></li><li><a href="global.html#genBodyTimer">genBodyTimer</a></li><li><a href="global.html#genFailMaker">genFailMaker</a></li><li><a href="global.html#genGate">genGate</a></li><li><a href="global.html#genGuard">genGuard</a></li><li><a href="global.html#genOutlet">genOutlet</a></li><li><a href="global.html#genReply">genReply</a></li><li><a href="global.html#genReport">genReport</a></li><li><a href="global.html#genStateOf">genStateOf</a></li><li><a href="global.html#guardInputFun">guardInputFun</a></li><li><a href="global.html#guardRouteFun">guardRouteFun</a></li><li><a href="global.html#hasOuterExt">hasOuterExt</a></li><li><a href="global.html#hasUnknownKey">hasUnknownKey</a></li><li><a href="global.html#holdBody">holdBody</a></li><li><a href="global.html#holdStream">holdStream</a></li><li><a href="global.html#isAppOrigin">isAppOrigin</a></li><li><a href="global.html#isBadPreflight">isBadPreflight</a></li><li><a href="global.html#isHostRefused">isHostRefused</a></li><li><a href="global.html#isKind">isKind</a></li><li><a href="global.html#isNoPath">isNoPath</a></li><li><a href="global.html#isOrigin">isOrigin</a></li><li><a href="global.html#isOtherTarget">isOtherTarget</a></li><li><a href="global.html#isOver">isOver</a></li><li><a href="global.html#isSpecial">isSpecial</a></li><li><a href="global.html#judgeSource">judgeSource</a></li><li><a href="global.html#judgeStreamBody">judgeStreamBody</a></li><li><a href="global.html#keepClose">keepClose</a></li><li><a href="global.html#keepReply">keepReply</a></li><li><a href="global.html#nameRoute">nameRoute</a></li><li><a href="global.html#normHost">normHost</a></li><li><a href="global.html#parseHost">parseHost</a></li><li><a href="global.html#readAttachArgs">readAttachArgs</a></li><li><a href="global.html#readBoom">readBoom</a></li><li><a href="global.html#readGateOpt">readGateOpt</a></li><li><a href="global.html#readRouteDefs">readRouteDefs</a></li><li><a href="global.html#readToken">readToken</a></li><li><a href="global.html#textVhost">textVhost</a></li><li><a href="global.html#toHapiError">toHapiError</a></li><li><a href="global.html#toSafeError">toSafeError</a></li></ul>
     
 </nav>
 
@@ -47,6 +47,7 @@
         <article>
             <pre class="prettyprint source linenums"><code>import isSpecial from './_isSpecial.mjs'
 import nameRoute from './_nameRoute.mjs'
+import reasons from './_reasons.mjs'
 import toSafeError from './_toSafeError.mjs'
 
 
@@ -63,27 +64,44 @@ let hasHapiData = (err) => {
 }
 
 
+//toDetail, 可交給紀錄之例外: data為hapi之請求或回覆物件者只交出其安全欄位
+let toDetail = (err) => {
+    return hasHapiData(err) ? toSafeError(err) : err
+}
+
+
 /**
- * 產生失敗之紀錄函數
+ * 產生失敗之紀錄函數: 請求之失敗與非請求之失敗共用同一出口、標籤格式與遮罩
  *
- * 沒有opt.funLog時只記屬伺服器端之問題, 以免請求端造成之拒絕灌滿主控台; 摘要只含種類、原因、狀態碼與路由樣板; 例外之data為hapi之請求或回覆物件者, 只交出其安全欄位
+ * 沒有opt.funLog時只記屬伺服器端之問題, 以免請求端造成之拒絕灌滿主控台; 摘要只含種類、原因與其代碼、狀態碼與路由樣板; 例外之data為hapi之請求或回覆物件者, 只交出其安全欄位
+ * 沒有opt.funLog而opt.logDetail為true時, 主控台只輸出例外而不輸出摘要, 故將摘要與例外併為一個物件
  *
  * @param {Object} ctx 輸入關卡之內部物件
  * @param {Object} ctx.cfg 輸入選項讀取結果物件
  * @param {Function} ctx.diag 輸入wsemi之getDiag所建紀錄函數
- * @returns {Function} 回傳函數(req, { kind, reason, status, err, detail, byServer }) => undefined; err供摘要取錯誤類型與代碼, detail為交給opt.funLog之錯誤(預設為err)
+ * @returns {Object} 回傳物件{ report, reportTask }: report為函數(req, { kind, reasonCode, status, err, detail, byServer }) => undefined, reasonCode為_reasons之鍵, err供摘要取錯誤類型與代碼, detail為交給opt.funLog之錯誤(預設為err); reportTask為函數(kind, err) => undefined, 供與請求無關之失敗使用
  */
 function genReport({ cfg, diag }) {
-    return (req, { kind, reason, status, err, detail = err, byServer }) => {
+
+    let write = (label, safe, err, detail) => {
+        let hasErr = err !== undefined
+        let getDetail = () => cfg.funLog === null ? { ...safe, err: toDetail(detail) } : toDetail(detail)
+        diag(`[${cfg.tag}] ${label}`, { ...safe, ...(hasErr ? diag.brief(err) : {}) }, hasErr ? getDetail : undefined, 'error')
+    }
+
+    let report = (req, { kind, reasonCode, status, err, detail = err, byServer }) => {
         if (!byServer &amp;&amp; cfg.funLog === null) {
             return
         }
         let route = isSpecial(req) ? '(no route)' : nameRoute(req.route)
-        let hasErr = err !== undefined
-        let safe = { kind, reason, status, route, ...(hasErr ? diag.brief(err) : {}) }
-        let getDetail = () => hasHapiData(detail) ? toSafeError(detail) : detail
-        diag(`[${cfg.tag}] request failed`, safe, hasErr ? getDetail : undefined, 'error')
+        write('request failed', { kind, reason: reasons[reasonCode], reasonCode, status, route }, err, detail)
     }
+
+    let reportTask = (kind, err) => {
+        write('task failed', { kind }, err, err)
+    }
+
+    return { report, reportTask }
 }
 
 
@@ -102,7 +120,7 @@ export default genReport
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 15:27:48 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Tue Dec 29 2026 04:38:55 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
