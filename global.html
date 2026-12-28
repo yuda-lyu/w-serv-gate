@@ -525,7 +525,7 @@ discard: 路由之payload.timeout為false而本體已確定不收(過大、型�
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="-_buildRoute.mjs.html">_buildRoute.mjs</a>, <a href="-_buildRoute.mjs.html#line68">line 68</a>
+        <a href="-_buildRoute.mjs.html">_buildRoute.mjs</a>, <a href="-_buildRoute.mjs.html#line81">line 81</a>
     </li></ul></dd>
     
 
@@ -3933,7 +3933,7 @@ broken為回覆串流於送出中所出之錯誤(null為沒有), closedWith為�
 
     
 
-    <h4 class="name" id="guardRouteFun"><span class="type-signature"></span>guardRouteFun<span class="signature">(fun, onFail)</span><span class="type-signature"> &rarr; {*}</span></h4>
+    <h4 class="name" id="guardRouteFun"><span class="type-signature"></span>guardRouteFun<span class="signature">(fun, onFail, opt<span class="signature-attributes">opt</span>)</span><span class="type-signature"> &rarr; {*}</span></h4>
 
     
 
@@ -3944,13 +3944,14 @@ broken為回覆串流於送出中所出之錯誤(null為沒有), closedWith為�
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>將使用端之路由函數(處理函數、pre、ext、failAction)外包一層, 使其任何結果皆能得到回覆</p>
-<p>拋錯、回傳Error、回傳h.continue以外之Symbol、回傳無法讀取pipe之物件皆為失敗: hapi收到h.abandon不會回覆而使請求懸置, 本套件不提供自行接手連線之用法</p></li></ul></dd>
+<p>拋錯、回傳Error、回傳h.continue以外之Symbol、回傳無法讀取pipe之物件皆為失敗: hapi收到h.abandon不會回覆而使請求懸置, 本套件不提供自行接手連線之用法
+pre之failAction回傳h.continue亦為失敗: 該處沒有可接續之值, hapi不會執行處理函數, 亦沒有回覆</p></li></ul></dd>
     
 
     
     <dt class="tag-source">Source:</dt>
     <dd class="tag-source"><ul class="dummy"><li>
-        <a href="-_guardRouteFun.mjs.html">_guardRouteFun.mjs</a>, <a href="-_guardRouteFun.mjs.html#line15">line 15</a>
+        <a href="-_guardRouteFun.mjs.html">_guardRouteFun.mjs</a>, <a href="-_guardRouteFun.mjs.html#line18">line 18</a>
     </li></ul></dd>
     
 
@@ -4010,7 +4011,11 @@ broken為回覆串流於送出中所出之錯誤(null為沒有), closedWith為�
         <th>Type</th>
 
         
+        <th>Attributes</th>
+        
 
+        
+        <th>Default</th>
         
 
         <th class="last">Description</th>
@@ -4036,7 +4041,19 @@ broken為回覆串流於送出中所出之錯誤(null為沒有), closedWith為�
             </td>
 
             
+                <td class="attributes">
+                
 
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
             
 
             <td class="description last"><p>輸入函數; 非函數者(如物件形式之處理函數、'error'等字串)原樣回傳</p></td>
@@ -4060,10 +4077,132 @@ broken為回覆串流於送出中所出之錯誤(null為沒有), closedWith為�
             </td>
 
             
+                <td class="attributes">
+                
 
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                </td>
             
 
             <td class="description last"><p>輸入失敗時之處置函數(req, h, err), err已轉為hapi能處理者, 其回傳值或所拋之例外即為外包後函數之結果</p></td>
+        </tr>
+
+    
+
+        <tr>
+            
+                <td class="name"><code>opt</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Object</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>{}</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入設定物件</p>
+                <h6>Properties</h6>
+                
+
+<table class="params">
+    <thead>
+    <tr>
+        
+        <th>Name</th>
+        
+
+        <th>Type</th>
+
+        
+        <th>Attributes</th>
+        
+
+        
+        <th>Default</th>
+        
+
+        <th class="last">Description</th>
+    </tr>
+    </thead>
+
+    <tbody>
+    
+
+        <tr>
+            
+                <td class="name"><code>noContinue</code></td>
+            
+
+            <td class="type">
+            
+                
+<span class="param-type">Boolean</span>
+
+
+
+            
+            </td>
+
+            
+                <td class="attributes">
+                
+                    &lt;optional><br>
+                
+
+                
+
+                
+                </td>
+            
+
+            
+                <td class="default">
+                
+                    <code>false</code>
+                
+                </td>
+            
+
+            <td class="description last"><p>輸入回傳h.continue是否亦視為失敗布林值, 供pre之failAction使用</p></td>
+        </tr>
+
+    
+    </tbody>
+</table>
+
+            </td>
         </tr>
 
     
@@ -4977,7 +5116,7 @@ broken為回覆串流於送出中所出之錯誤(null為沒有), closedWith為�
 <dl class="details">
     
     <dt class="tag-description">Description:</dt>
-    <dd class="tag-description"><ul class="dummy"><li><p>判斷請求之目標是否不含路徑(如絕對網址只有主機名稱)</p>
+    <dd class="tag-description"><ul class="dummy"><li><p>判斷請求之目標是否不含路徑(如x://主機; http、https等網址只有主機名稱者, 其路徑為/, 不在此列)</p>
 <p>此種請求不屬任何路由, 由關卡回400; 網址無法解析者(req.url為null, 含OPTIONS *)由hapi回400, 不在此判斷</p></li></ul></dd>
     
 
@@ -6128,7 +6267,7 @@ broken為回覆串流於送出中所出之錯誤(null為沒有), closedWith為�
     
     <dt class="tag-description">Description:</dt>
     <dd class="tag-description"><ul class="dummy"><li><p>判定串流路由(payload.output為'stream')之請求標頭是否可接受</p>
-<p>hapi對串流只看content-length標頭, 不計實際收到之大小, 故有本體而沒有content-length者不收; 解壓後之大小同樣無法得知, 故不收content-encoding</p></li></ul></dd>
+<p>hapi對串流只看content-length標頭, 不計實際收到之大小, 故有本體而沒有content-length者不收; 解壓後之大小同樣無法得知, 故不收content-encoding(payload.parse為false者hapi不解壓, 照收)</p></li></ul></dd>
     
 
     
@@ -7615,7 +7754,7 @@ broken為回覆串流於送出中所出之錯誤(null為沒有), closedWith為�
 
         
 <div class="param-desc">
-    <p>回傳選項讀取結果物件: 未給之token、verify、can、allowedHosts、allowedOrigins、toReply為null, tokenHeader為小寫, allowedHosts為主機名稱陣列, hasFunLog為是否已給opt.funLog</p>
+    <p>回傳選項讀取結果物件: 未給之token、verify、can、allowedHosts、allowedOrigins、toReply、funLog為null, tokenHeader為小寫, allowedHosts為主機名稱陣列, logDetail為原值(由wsemi之getDiag判定)</p>
 </div>
 
 
@@ -8648,7 +8787,7 @@ broken為回覆串流於送出中所出之錯誤(null為沒有), closedWith為�
 <br class="clear">
 
 <footer>
-    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 13:23:09 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Mon Dec 28 2026 15:27:48 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
 </footer>
 
 <script>prettyPrint();</script>
