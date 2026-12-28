@@ -20,6 +20,18 @@ let circ = () => {
 }
 
 
+//Item與items, pre與ext之一個項目除純物件外之形式: hapi不分是否為純物件, 亦讀取原型上之鍵
+class Item {
+    constructor(o) {
+        Object.assign(this, o)
+    }
+}
+let items = {
+    'as an object of a class': (o) => new Item(o),
+    'as an object that inherits its keys': (o) => Object.create(o),
+}
+
+
 describe('api-handler', function() {
     let kit = useKit()
 
@@ -149,6 +161,19 @@ describe('api-handler', function() {
                 }
             }),
         }
+        for (let [form, to] of Object.entries(items)) {
+            let toss = () => {
+                throw new Error('x')
+            }
+            Object.assign(places, {
+                [`pre given ${form}`]: (method) => ({ pre: [to({ method })] }),
+                [`pre in a parallel group given ${form}`]: (method) => ({ pre: [[ok, to({ method, assign: 'k' })]] }),
+                [`the failAction of pre given ${form}`]: (failAction) => ({ pre: [to({ method: toss, failAction })] }),
+                [`onPostAuth given ${form}`]: (method) => ({ ext: { onPostAuth: to({ method }) } }),
+                [`onPreHandler given ${form}`]: (method) => ({ ext: { onPreHandler: to({ method }) } }),
+                [`onPreHandler with several functions given ${form}`]: (method) => ({ ext: { onPreHandler: [to({ method: [(q, h) => h.continue, method] })] } }),
+            })
+        }
         for (let [place, make] of Object.entries(places)) {
             it(`${place}: 500 handlerError and the handler is not run`, async function() {
                 for (let [name, fun] of Object.entries(bads)) {
@@ -173,6 +198,65 @@ describe('api-handler', function() {
             }
         })
 
+        it('pre and ext given in any form work as hapi defines', async function() {
+            //assign、options與failAction於各種形式皆生效, 與純物件相同
+            for (let to of [(o) => o, ...Object.values(items)]) {
+                let seen = []
+                let toss = () => {
+                    throw new Error('x')
+                }
+                let mark = (name) => to({
+                    method: [function(q, h) {
+                        seen.push([name, this.n])
+                        return h.continue
+                    }],
+                    options: { bind: { n: name.length } },
+                })
+                let options = {
+                    pre: [to({ method: () => 1, assign: 'a' }), [to({ method: () => 2, assign: 'b' }), to({ method: toss, assign: 'c', failAction: () => 3 })], to({ method: toss, failAction: 'ignore' })],
+                    ext: { onPostAuth: mark('onPostAuth'), onPreHandler: [mark('first'), mark('second')], onPostHandler: mark('onPostHandler') },
+                }
+                let r = await kit.one((q) => q.pre, { options })
+                assert.deepEqual([brief(r), seen], ['200 {"a":1,"b":2,"c":3}', [['onPostAuth', 10], ['first', 5], ['second', 6], ['onPostHandler', 13]]])
+            }
+        })
+
+        it('h.continue returned by the failAction of pre: 500 handlerError, with one record', async function() {
+            //該處沒有可接續之值, 不同於其餘可回傳h.continue之位置
+            let method = () => {
+                throw new Error(SECRET)
+            }
+            let item = { method, assign: 'k', failAction: (q, h) => h.continue }
+            for (let pre of [[item], [[ok, item]], [items['as an object of a class'](item)]]) {
+                let seen = []
+                let r = await kit.one(ok, { options: { pre }, opt: { funLog: (label, safe, detail) => seen.push([safe.kind, safe.reason, safe.status, detail.message]) } })
+                assert.deepEqual([brief(r), r.n, r.result], [F500, 0, { gate: 'login', kind: 'handlerError', status: 500 }])
+                assert.deepEqual(seen, [['handlerError', 'thrown', 500, 'the failAction of pre must not return h.continue']])
+                noSecret(r)
+            }
+        })
+
+        it('h.continue returned at the other places goes on, and by the handler is 204', async function() {
+            let go = (q, h) => h.continue
+            let toss = () => {
+                throw new Error('x')
+            }
+            let others = {
+                'pre': { pre: [go] },
+                'onPostAuth': { ext: { onPostAuth: { method: go } } },
+                'onPreHandler': { ext: { onPreHandler: { method: go } } },
+                'onPostHandler': { ext: { onPostHandler: { method: go } } },
+                'validate.failAction': { validate: { query: toss, failAction: go } },
+                'response.failAction': { response: { schema: toss, failAction: go } },
+            }
+            for (let [place, options] of Object.entries(others)) {
+                let r = await kit.one(ok, { options })
+                assert.deepEqual([brief(r), r.n, r.result.kind], ['200 reached', 1, ''], place)
+            }
+            assert.equal(brief(await kit.one(go)), '204')
+            assert.deepEqual(kit.logs, [])
+        })
+
         it('the failAction of pre that does not fail works as hapi defines', async function() {
             let method = () => {
                 throw new Error(SECRET)
@@ -189,13 +273,15 @@ describe('api-handler', function() {
             assert.equal(brief(await kit.one(ok, { options: { pre: [{ method, failAction: 'error' }] } })), F500)
         })
 
-        it('onPostHandler: 500 handlerError after the handler', async function() {
-            for (let [name, method] of Object.entries(bads)) {
-                let r = await kit.one(ok, { options: { ext: { onPostHandler: { method } } } })
-                assert.deepEqual([brief(r), r.n, r.result.kind], [F500, 1, 'handlerError'], name)
-                noSecret(r)
-            }
-        })
+        for (let [form, to] of Object.entries({ 'as a plain object': (o) => o, ...items })) {
+            it(`onPostHandler given ${form}: 500 handlerError after the handler`, async function() {
+                for (let [name, method] of Object.entries(bads)) {
+                    let r = await kit.one(ok, { options: { ext: { onPostHandler: to({ method }) } } })
+                    assert.deepEqual([brief(r), r.n, r.result.kind], [F500, 1, 'handlerError'], name)
+                    noSecret(r)
+                }
+            })
+        }
 
         it('response.failAction: 500 handlerError', async function() {
             for (let [name, failAction] of Object.entries(bads)) {
@@ -486,14 +572,14 @@ describe('api-handler', function() {
                     }
                 }
             })
-            let codes = Object.keys(http.STATUS_CODES).filter((v) => v >= 400 && v <= 499)
+            //rows所列為有專屬種類者(400至415)與數個一般者, 其餘一律為clientError; 每個狀態碼皆斷言狀態碼、種類與文字
+            let own = new Map(rows)
+            let codes = Object.keys(http.STATUS_CODES).map(Number).filter((v) => v >= 400 && v <= 499)
             for (let code of codes) {
-                let { err, code: kind } = JSON.parse((await m.call('GET', `/a/${code}`)).body)
-                if (kind === 'clientError') {
-                    assert.equal(err, http.STATUS_CODES[code].toLowerCase())
-                }
+                let reply = own.get(code) ?? fail(code, http.STATUS_CODES[code].toLowerCase(), 'clientError')
+                assert.equal(brief(await m.call('GET', `/a/${code}`)), reply, String(code))
             }
-            assert.ok(codes.length > 20)
+            assert.ok(codes.filter((v) => !own.has(v)).length > 15)
         })
 
         it('any other status, or one that is not an integer, is 500', async function() {

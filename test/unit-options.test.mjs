@@ -154,19 +154,20 @@ describe('unit-options', function() {
         })
 
         it('each key is read once', function() {
-            let counts = {}
+            let given = { token: 'a', can: ok, allowedHosts: ['a.b'], allowedOrigins: ['self'], tokenHeader: 'x-a', usePublic: false, nameVerify: 'opt.a', checkTimeoutMs: 5, toReply: ok, tag: 'w-x', funLog: ok, logDetail: true }
+            let counts = Object.fromEntries(KEYS.split(', ').map((k) => [k, 0]))
             let opt = {}
-            for (let [k, v] of Object.entries({ token: 'a', can: ok, allowedHosts: ['a.b'], allowedOrigins: ['self'], tokenHeader: 'x-a' })) {
+            for (let k of Object.keys(counts)) {
                 Object.defineProperty(opt, k, {
                     enumerable: true,
                     get() {
-                        counts[k] = (counts[k] || 0) + 1
-                        return v
+                        counts[k]++
+                        return given[k] //verify不可與token並給, 故為undefined
                     },
                 })
             }
             createServGate(opt)
-            assert.deepEqual(counts, { token: 1, can: 1, allowedHosts: 1, allowedOrigins: 1, tokenHeader: 1 })
+            assert.deepEqual(counts, Object.fromEntries(KEYS.split(', ').map((k) => [k, 1])))
         })
 
         it('a second argument is ignored: the body limits are not a public option', function() {

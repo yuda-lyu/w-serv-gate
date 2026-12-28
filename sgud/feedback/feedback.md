@@ -12,3 +12,5 @@
 | 2026-12-24 | 全域技能 | role-coder-for-test | #6 補兩條:①斷言「紀錄或輸出不含某內容」時,以 `util.inspect(v, { showHidden: true, depth: null })` 檢查,並先確認標記字串在未處理之原物件上找得到(否則該案沒有鑑別力);②Node 之 `fetch` 不理會自給之 `host` 標頭,測虛擬主機或 Host 檢查須用 `http.request` | `sgud/exp/experience.md`〈二、測試〉;`test/api-readme.test.mjs` |
 | 2026-12-24 | 自有套件 | 自行建立 hapi 伺服器而於擴充點改寫回覆之各套件 | #7 hapi 以另一個串流取代回覆時會關閉原串流;於 `onPreResponse`、`onPostHandler` 內以 `原串流.pipe(轉換串流)` 取代回覆者(壓縮、加密、加註記等),請求懸置到請求端離開.盤點各套件有無此種寫法,有則改於處理函數內以 `stream.pipeline` 相接 | README〈界限〉第 20 點;`sgud/exp/experience.md` 1.5 節 |
 | 2026-12-24 | 自有套件 | 自行建立 hapi 伺服器而於擴充點改寫回覆之各套件 | #8 承接 #7:該項所引之 README〈界限〉現為第 19 點(原第 19 點已因修正而刪去) | README〈界限〉第 19 點 |
+| 2026-12-28 | 全域技能 | role-coder-for-test | #9 §1 補一條:斷言寫於 `for await`、`data` 監聽、迴圈或條件式之內者,可能一次都沒有執行而照樣通過;須另斷言總量(讀到之位元組數、執行之格數),或對每一格都斷言.預期值為 0 者另有讀得到全部之對照 | `sgud/rule/rulebook.md` R15;`test/api-body.test.mjs`、`test/api-handler.test.mjs`(改前之測試在植入缺陷後仍全數通過) |
+| 2026-12-28 | 自有套件 | 自行建立 hapi 伺服器而逐一外包使用端函數之各套件 | #10 hapi 之 `pre`、`ext` 項目可為類別之實例,亦讀取原型上之鍵;以 `isPlainObj` 決定要不要外包者會漏掉這些函數.盤點各套件有無此種寫法,有則改以「物件而非陣列」辨認並逐鍵取出 | `sgud/rule/rulebook.md` R6;`src/_buildRoute.mjs` 之 `isItem` |

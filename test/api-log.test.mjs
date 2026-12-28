@@ -5,7 +5,8 @@ import util from 'util'
 import { fileURLToPath } from 'url'
 import Boom from '@hapi/boom'
 import inert from '@hapi/inert'
-import { AUTH, F401, F500, JSON_TYPE, TOKEN, brief, call2, genH2, sleep, until, useKit } from './tools/gateKit.mjs'
+import genGate from '../src/_genGate.mjs'
+import { AUTH, F401, F500, JSON_TYPE, LIMITS, TOKEN, brief, call, call2, genH2, sleep, until, useKit } from './tools/gateKit.mjs'
 
 
 //規格第7節: 伺服器端紀錄
@@ -140,6 +141,29 @@ describe('api-log', function() {
         }
     })
 
+    it('funLog and logDetail are taken only from the own keys of opt', async function() {
+        for (let [key, make] of Object.entries({ funLog: (seen) => (...args) => seen.push(args), logDetail: () => true })) {
+            kit.logs.length = 0
+            let seen = []
+            let gate = null
+            Object.defineProperty(Object.prototype, key, { value: make(seen), configurable: true, writable: true }) //eslint-disable-line no-extend-native -- 只在建立關卡時存在, 隨即移除
+            try {
+                gate = genGate({ token: TOKEN }, LIMITS)
+            }
+            finally {
+                delete Object.prototype[key]
+            }
+            let server = kit.newServer()
+            gate.attach(server)
+            gate.route({ method: 'GET', path: '/a', gate: 'login', handler: boom })
+            await server.start()
+            assert.equal(brief(await call(server.info.port, 'GET', '/a', { headers: AUTH })), F500)
+            await until(() => kit.logs.length + seen.length > 0, 'the record')
+            assert.deepEqual([seen, kit.safes()], [[], [{ kind: 'handlerError', reason: 'thrown', status: 500, route: 'GET /a', errType: 'RangeError' }]], key)
+            assert.equal(kit.texts().join().includes(SECRET), false)
+        }
+    })
+
     it('funLog gets every failure with the masked error, and the console gets nothing', async function() {
         let seen = []
         let opt = { funLog: (...args) => seen.push(args), tag: 'w-x', logDetail: true }
@@ -167,9 +191,15 @@ describe('api-log', function() {
         assert.deepEqual(kit.logs, [])
     })
 
-    it('a funLog that is not a function is not used', async function() {
-        await kit.one(boom, { opt: { funLog: 'x' } })
-        assert.equal(kit.logs.length, 1)
+    it('a funLog that is not a function is the same as none: a refusal caused by the client is quiet, and an error of the handler is one line of the console', async function() {
+        for (let funLog of ['x', {}, 0, null, undefined]) {
+            kit.logs.length = 0
+            let m = await kit.start({ opt: { funLog }, defs: { method: 'GET', path: '/a', gate: 'login', handler: boom } })
+            assert.equal(brief(await m.call('GET', '/a', {})), F401)
+            assert.deepEqual(kit.logs, [], String(funLog))
+            assert.equal(brief(await m.call('GET', '/a', { headers: AUTH })), F500)
+            assert.deepEqual(kit.logs.map((v) => [v.level, v.args[1].kind]), [['error', 'handlerError']], String(funLog))
+        }
     })
 
     it('tag that is not a non-empty string uses the default', async function() {

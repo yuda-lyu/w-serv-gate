@@ -5,21 +5,34 @@ import guardInputFun from './_guardInputFun.mjs'
 import toHapiError from './_toHapiError.mjs'
 
 
+//isItem, 是否為hapi所收之項目物件; hapi不分是否為純物件(類別之實例等照收), 只外包純物件者會漏掉其函數
+let isItem = (v) => {
+    return typeof v === 'object' && v !== null && !Array.isArray(v)
+}
+
+
 //wrapPre, 外包一個pre項目(函數或{ method, assign, failAction }); 型別不合者原樣交給hapi拒絕
 let wrapPre = (item, { throwError, stopError }) => {
     if (Array.isArray(item)) {
         return item.map((v) => wrapPre(v, { throwError, stopError }))
     }
-    if (isPlainObj(item)) {
-        return { ...item, method: guardRouteFun(item.method, throwError), failAction: guardRouteFun(item.failAction, stopError) }
+    if (isItem(item)) {
+        let { method, assign, failAction, ...others } = item //逐鍵取出: hapi亦讀取原型上之鍵
+        return { ...others, method: guardRouteFun(method, throwError), assign, failAction: guardRouteFun(failAction, stopError, { noContinue: true }) }
     }
     return guardRouteFun(item, throwError)
 }
 
 
-//wrapExt, 外包ext內之全部函數({ 擴充點: { method, options }或其陣列 }, method可為函數陣列)
+//wrapExt, 外包ext內之全部函數({ 擴充點: { method, options }或其陣列 }, method可為函數陣列); 型別不合者原樣交給hapi拒絕
 let wrapExt = (ext, throwError) => {
-    let wrapEvent = (ev) => isPlainObj(ev) ? { ...ev, method: [].concat(ev.method).map((v) => guardRouteFun(v, throwError)) } : ev
+    let wrapEvent = (ev) => {
+        if (!isItem(ev)) {
+            return ev
+        }
+        let { method, options, ...others } = ev //同wrapPre
+        return { ...others, method: [].concat(method).map((v) => guardRouteFun(v, throwError)), options }
+    }
     return Object.fromEntries(Object.entries(ext).map(([k, v]) => [k, [].concat(v).map(wrapEvent)]))
 }
 

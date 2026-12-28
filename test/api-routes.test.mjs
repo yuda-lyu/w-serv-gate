@@ -118,6 +118,30 @@ describe('api-routes', function() {
             assert.throws(() => m.gate.route({ ...raw, path: '/y', gate: 'login', options: { ext: { onPreHandler: 5 } } }), /onPreHandler/)
             assert.throws(() => m.gate.route({ ...raw, path: '/y', gate: 'login', options: { payload: { maxBytes: 5 } } }), /Cannot set payload settings on HEAD or GET request/)
             assert.throws(() => m.gate.route({ ...raw, path: '/y', gate: 'login', vhost: 5 }), /vhost/)
+            for (let onPreHandler of [ok, [ok], [[{ method: ok }]]]) { //只收{ method, options }或其陣列
+                assert.throws(() => m.gate.route({ ...raw, path: '/y', gate: 'login', options: { ext: { onPreHandler } } }), /onPreHandler.* must be of type object/)
+            }
+            for (let item of [null, 'x', {}, { method: 5 }, { method: ok, other: 1 }, [[]]]) {
+                assert.throws(() => m.gate.route({ ...raw, path: '/y', gate: 'login', options: { pre: [item] } }), /pre/)
+            }
+            for (let item of [{}, { method: 5 }, { method: ok, other: 1 }, { method: ok, options: { other: 1 } }]) {
+                assert.throws(() => m.gate.route({ ...raw, path: '/y', gate: 'login', options: { ext: { onPreHandler: item } } }), /onPreHandler/)
+            }
+        })
+
+        it('method HEAD is refused by hapi, and a GET route also serves HEAD with the same checks', async function() {
+            let m = await kit.start({ noStart: true })
+            for (let method of ['HEAD', 'head', ['HEAD'], ['GET', 'HEAD']]) {
+                assert.throws(() => m.gate.route({ ...raw, path: '/h', method, gate: 'login' }), { message: 'Cannot set HEAD route: /h' })
+            }
+            m.gate.route({ ...raw, path: '/any', method: '*', gate: 'login' })
+            await m.server.start()
+            //['GET', 'HEAD']者已註冊GET, 仍受保護
+            for (let path of ['/h', '/any']) {
+                let port = m.server.info.port
+                let status = async (method, headers) => (await call(port, method, path, { headers })).status
+                assert.deepEqual([await status('GET'), await status('HEAD'), await status('GET', AUTH), await status('HEAD', AUTH)], [401, 401, 200, 200], path)
+            }
         })
 
         it('route returns undefined and accepts an empty batch', async function() {

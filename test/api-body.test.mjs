@@ -3,7 +3,7 @@ import fs from 'fs'
 import http from 'http'
 import http2 from 'http2'
 import net from 'net'
-import { PassThrough, Readable } from 'stream'
+import { PassThrough, Readable, Writable } from 'stream'
 import { buffer } from 'stream/consumers'
 import { pipeline } from 'stream/promises'
 import zlib from 'zlib'
@@ -1045,32 +1045,64 @@ describe('api-body', function() {
             }
             let one = (attach) => (defs) => kit.start({ attach, opt: { funLog }, serverOpt: genH2(), defs })
             let mounts = { 'self': one(undefined), 'external': one({ external: true }), 'self, the route belongs to another gate': two }
-            //ways, 處理函數之作法; gone於回覆送完後才完成
+            //ways, 處理函數之作法, 回傳所讀到之位元組數; gone完成後才開始讀, 或讀一部分後等它完成
             let late = (read) => async (s, gone) => {
                 await gone
-                await read(s)
+                return read(s)
+            }
+            let counter = () => {
+                let out = new Writable({
+                    write(c, enc, cb) {
+                        out.n += c.length
+                        cb()
+                    },
+                })
+                out.n = 0
+                return out
             }
             let ways = {
                 'by for await': late(async (s) => {
+                    let n = 0
                     for await (let c of s) {
-                        assert.ok(c.length > 0)
+                        n += c.length
                     }
+                    return n
                 }),
-                'by stream/consumers': late(buffer),
-                'by pipeline': late((s) => pipeline(s, new PassThrough().resume())),
+                'by stream/consumers': late(async (s) => (await buffer(s)).length),
+                'by pipeline': late(async (s) => {
+                    let out = counter()
+                    await pipeline(s, out)
+                    return out.n
+                }),
                 'by pipe': late((s) => new Promise((resolve, reject) => {
+                    let out = counter()
                     s.on('error', reject)
-                    s.pipe(new PassThrough().resume()).on('finish', resolve)
+                    s.pipe(out).on('finish', () => resolve(out.n))
                 })),
-                'not at all': late(async () => {}),
+                'not at all': late(async () => 0),
                 'a part of it, before the reply is sent': async (s, gone) => {
                     await new Promise((resolve) => s.once('readable', resolve))
-                    s.read(5)
+                    let n = s.read(5).length
                     await gone
+                    return n
                 },
             }
+            let own = { 'not at all': 0, 'a part of it, before the reply is sent': 5 } //不讀完者所得之位元組數
+
+            it('the same handlers get the whole body when the limit is not reached', async function() {
+                for (let [way, read] of Object.entries(ways).filter(([way]) => !(way in own))) {
+                    for (let size of [20, 200000]) {
+                        reset()
+                        let handler = async (q) => `got ${await read(q.payload, Promise.resolve())}`
+                        let m = await kit.start({ opt: { funLog }, serverOpt: genH2(), defs: { method: 'POST', path: '/s', gate: 'login', options: { payload: { output: 'stream' }, timeout: { server: 5000 } }, handler } })
+                        let r = await call2(m.port, 'POST', '/s', { headers: { ...bin, 'content-length': String(size) }, body: 'x'.repeat(size) })
+                        assert.deepEqual([brief(r), r.rst, r.cut, r.isHang, logs], [`200 got ${size}`, 0, undefined, undefined, []], `${way}, ${size}`)
+                    }
+                }
+            })
+
             for (let [mount, start] of Object.entries(mounts)) {
-                it(`${mount}: a handler that reads it after the reply is sent is not disturbed, and the request ends when the handler ends`, async function() {
+                it(`${mount}: a handler that reads it after the reply is sent gets the end of it and no error, and the request ends when the handler ends`, async function() {
                     for (let [way, read] of Object.entries(ways)) {
                         for (let size of [20, 200000]) { //後者大於串流之視窗
                             reset()
@@ -1083,7 +1115,7 @@ describe('api-body', function() {
                             let stream = null
                             let handler = async (q) => {
                                 stream = q.raw.res.stream
-                                await read(q.payload, gone).then(() => seen.push('read'), (err) => seen.push(err.code || err.message))
+                                await read(q.payload, gone).then((n) => seen.push(n), (err) => seen.push(err.code || err.message))
                                 return 'late'
                             }
                             let m = await start({ method: 'POST', path: '/s', gate: 'login', options: { payload: { output: 'stream' }, timeout: { server: 100 } }, handler })
@@ -1112,7 +1144,7 @@ describe('api-body', function() {
                                 go()
                                 client.destroy()
                             }
-                            assert.deepEqual([seen, m.results], [['read'], [{ gate: 'login', kind: 'unavailable', status: 503 }]], tag)
+                            assert.deepEqual([seen, m.results], [[own[way] ?? 0], [{ gate: 'login', kind: 'unavailable', status: 503 }]], tag)
                             assert.deepEqual(logs.filter((v) => v.kind !== undefined).map((v) => [v.kind, v.reason]), [['unavailable', 'timeout.server reached']], tag)
                         }
                     }

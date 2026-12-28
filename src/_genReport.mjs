@@ -28,7 +28,7 @@ let hasHapiData = (err) => {
  */
 function genReport({ cfg, diag }) {
     return (req, { kind, reason, status, err, detail = err, byServer }) => {
-        if (!byServer && !cfg.hasFunLog) {
+        if (!byServer && cfg.funLog === null) {
             return
         }
         let route = isSpecial(req) ? '(no route)' : nameRoute(req.route)

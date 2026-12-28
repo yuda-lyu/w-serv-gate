@@ -296,6 +296,7 @@ await server.start()
 
 - 整批先檢查完才註冊,任一條不合就一條都不註冊.沒寫或寫錯 `gate` 者一次全部列出.由 hapi 自己拒絕者(如路徑重複、未知之 hapi 設定)不在此檢查內:同批中排在前面者已經註冊,且仍受關卡保護.
 - 頂層只收 `method`、`path`、`vhost`、`handler`、`options`、`gate`;把這種定義直接交給 `server.route` 會拋錯,不會變成一條沒有檢查之路由.
+- `HEAD` 不另外宣告(宣告者由 hapi 拒絕):`GET` 與 `*` 之路由即處理同一路徑之 `HEAD`,檢查相同.
 - 不可使用之 hapi 設定:`options` 之函數形式、`options.handler`、`options.rules`、`options.json`、`options.ext.onPreAuth`、`options.ext.onPreResponse`、`options.ext.onPostResponse`;`options.payload.failAction` 限 `'error'`;`options.state.failAction` 限 `'error'`、`'log'`、`'ignore'`;`options.validate.failAction` 限 `'error'` 或函數;`options.cors` 限物件(不可為布林)且不可含 `origin`:來源一律由 `opt.allowedOrigins` 決定,沒有逐路由關閉之設定;伺服器不可設 `routes.json.escape`,也不可設 `routes.ext` 之 `onPreAuth`、`onPreResponse`、`onPostResponse`(改用 `server.ext`),外部模式亦同.
 - 其餘照常可用:`validate`、`payload`、`timeout`、`pre`、`bind`、`app`、`tags`、`response.schema`、`ext.onPreHandler`、`ext.onPostHandler`,以及 `handler: { directory }` 等物件形式.
 - 伺服器啟動後仍可呼叫 `gate.route`.
@@ -311,7 +312,7 @@ gate.attach(server, { external = false, selfGuarded = [] })
 | 沒經 `gate.route` 也沒列入 `selfGuarded` 之路由 | 伺服器不能啟動,並列出全部;啟動後才加入者一律 403 | 不管 |
 | 未知路徑、CORS 預檢 | 查來源,404 為關卡之回覆形狀 | 不管,為該伺服器原本之行為 |
 | Host 格式不合 | 403 `badHost` | hapi 之 400 與其形狀 |
-| 請求目標不含路徑(請求行為完整網址而只有主機名稱等) | 查來源,400 `badRequest` | 400 `badRequest`,為關卡之回覆形狀 |
+| 請求目標不含路徑(如 `x://主機`;`http`、`https` 等網址只有主機名稱者,路徑為 `/`,不屬此列) | 查來源,400 `badRequest` | 400 `badRequest`,為關卡之回覆形狀 |
 | 掛到 `server.ext` 之函數 | `onRequest`、`onPreAuth`、`onPreResponse`、`onPreStart` 各一 | `onRequest` 一個,處理上一列之請求與關卡自己之路由,其餘原樣通過 |
 | 同一伺服器可掛幾個關卡 | 自建者一個;另有外部模式之關卡者,須把其路由列入 `selfGuarded` | 不限 |
 | 掛載時機 | 伺服器啟動(或 `initialize`)之前 | 不限 |
@@ -347,7 +348,7 @@ attach: invalid routes: must be registered with gate.route or listed in opt.self
 
 `genFail` 之 `kind`(1 至 64 個英數字或底線,英文字母開頭)、`msg`(非空字串)、`data`(純物件)都會送給請求端,只能放固定文字與可公開之資料;`status` 為 400 至 599 之整數.原始錯誤放 `cause`,只進伺服器端紀錄.第四個引數只收 `data` 與 `cause`,其他鍵(含拼錯者)忽略而不拋錯.
 
-`genFail` 寫在 `options.validate` 之函數內者無效,一律回 400 `badRequest`(hapi 把驗證函數所拋之例外都當成輸入不合).要回自己之訊息,寫在 `options.validate.failAction`:
+`genFail` 寫在 `options.validate` 之函數內者無效,回 400 `badRequest`:驗證函數所拋之例外都視為輸入不合,只有 Boom 依其狀態碼回覆(見〈失敗表〉).要回自己之訊息,寫在 `options.validate.failAction`:
 
 ```js
 //example: ex4
@@ -393,18 +394,19 @@ await server.start()
 | Origin 不允許(含預檢) | `badOrigin` | 403 | `forbidden origin` | 否 | 有 `funLog` |
 | 路由沒有宣告(啟動後繞過關卡加入) | `undeclared` | 403 | `forbidden` | 否 | 一律 |
 | 未知路徑,或方法不合 | `notFound` | 404 | `not found` | 收下丟棄,至多 10 秒 | 有 `funLog` |
-| 本體格式不合、cookie 不合、`validate` 不通過;路徑無法解碼(含預檢);請求目標不含路徑;請求本體之後還有不合語法之內容 | `badRequest` | 400 | `bad request` | 是(cookie、路徑與請求目標不合者否) | 有 `funLog` |
+| 本體或 `content-type` 之格式不合、cookie 不合、`validate` 不通過;帶參數之路由之路徑無法解碼(含預檢;沒有比對到這種路由者為 404 `notFound`);請求目標不含路徑;以 400 回覆之[本體之後還有不合語法之內容](見〈界限〉第 1 點) | `badRequest` | 400 | `bad request` | 是(cookie、路徑與請求目標不合者否) | 有 `funLog` |
 | 本體逾 `payload.timeout`,其餘部分在 1 秒內到齊 | `bodyTimeout` | 408 | `request timeout` | 收下丟棄 | 有 `funLog` |
 | 串流路由有本體而沒有 `content-length` | `lengthRequired` | 411 | `content-length is required` | 否 | 有 `funLog` |
 | 本體超過 `maxBytes`(含解壓後超過) | `bodyTooLarge` | 413 | `payload too large` | 收下丟棄 | 有 `funLog` |
-| 內容型別不允許;串流路由帶 `content-encoding` | `badMediaType` | 415 | `unsupported media type` | 前者收下丟棄,後者否 | 有 `funLog` |
-| 處理函數、`pre`、`ext`、`failAction` 拋錯、reject 或回傳 Symbol;處理函數回 `undefined` 或 `Error` | `handlerError` | 500 | `internal server error` | 已讀 | 一律 |
+| 內容型別不允許;串流路由帶 `content-encoding`(`payload.parse` 為 `false` 者除外) | `badMediaType` | 415 | `unsupported media type` | 前者收下丟棄,後者否 | 有 `funLog` |
+| 路由函數(處理函數、`pre`、`ext`、`failAction`)拋錯、reject,或回傳 `Error`、`undefined`、Symbol(可回傳者見下) | `handlerError` | 500 | `internal server error` | 已讀 | 一律 |
 | 回覆無法序列化;回覆之串流已出錯或已關閉 | `badResponse` | 500 | `internal server error` | 已讀 | 一律 |
-| 處理函數逾 `options.timeout.server`,或拋出 503 之 Boom | `unavailable` | 503 | `service unavailable` | 已讀 | 一律 |
-| 處理函數拋出其他 4xx 之 Boom | 依上列,其餘為 `clientError` | 原狀態碼 | 該狀態碼之標準文字小寫 | 已讀 | 有 `funLog` |
+| 處理函數逾 `options.timeout.server`;路由函數或驗證函數拋出 503 之 Boom | `unavailable` | 503 | `service unavailable` | 已讀 | 一律 |
+| 路由函數或驗證函數拋出其他 4xx 之 Boom | 同狀態碼之上列 `kind`,沒有者為 `clientError` | 原狀態碼 | 同狀態碼之上列 `msg`,沒有者為該狀態碼之標準文字小寫(沒有標準文字者為 `bad request`) | 已讀 | 有 `funLog` |
 | `throw gate.genFail(...)` | 所給 | 所給 | 所給 | 視拋出處 | 5xx 一律,4xx 有 `funLog` |
 
 - Boom 之訊息不送出,標頭只保留 `retry-after` 與 `allow`(名稱不分大小寫);`connection` 之值恰為 `close` 者亦保留,回覆後關閉連線(限 HTTP/1.1).處理函數拋出 503 以外之 5xx Boom 者為 500 `handlerError`;要回其他 5xx 請用 `genFail`.
+- 路由函數可回傳 `h.continue`:處理函數為 204;`pre`、`ext`、`validate.failAction`、`response.failAction` 為繼續往下執行;`pre` 之 `failAction` 不可,仍為 500.`pre` 之 `failAction` 回傳 `undefined` 者為繼續往下執行.
 - 401 而 `tokenHeader` 為 `authorization` 者帶 `www-authenticate: Bearer`.
 - 處理函數以 `h.response(內容).code(409)` 自己回的失敗不是例外,關卡不改寫.
 - **未通過驗證而本體很大者**:關卡不收本體,回 401 後斷線.請求端送大檔時可能只看到連線中斷(`ECONNRESET`)而看不到 401,此時應檢查權杖與 `content-length`.
@@ -494,7 +496,7 @@ let checkRoutes = async ({ gate, uri, expected }) => {
 
 ## 界限
 
-1. WebSocket 與 `server.listener` 上之監聽器不受保護.HTTP 語法錯誤由 Node 直接回 400.請求本體之後還有不合語法之內容者,回 400 而服務照常;以此 400 作為該請求之回覆者,為關卡之回覆形狀,`kind` 為 `badRequest`,連線於回覆後關閉.
+1. WebSocket 與 `server.listener` 上之監聽器不受保護.HTTP 語法錯誤由 Node 直接回 400.請求本體之後還有不合語法之內容者,回 400 而服務照常;請求帶 `connection: close` 而尚未回覆者,以此 400 作為該請求之回覆,為關卡之回覆形狀,`kind` 為 `badRequest`,連線於回覆後關閉;保持連線者,該請求照常回覆.
 2. 使用端自己之 `server.ext` 不受關卡控制:在 `attach` 前註冊之 `onRequest` 或 `onPreAuth` 若自行 `takeover`,會先於關卡回覆;在 `attach` 後註冊之 `onRequest` 以串流回覆,而該串流送到一半出錯或提早關閉者,連線中斷且為 `sendFailed`(交出時已結束者為 500 `badResponse`;請求端自行離開者為 `aborted`,沒有紀錄);`onPreResponse` 拋出之 Boom 以 hapi 之形狀送出,訊息原樣.在 `attach` 前註冊之 `onPreResponse` 以 `takeover` 或拋出 Boom 接手者,先於關卡之出口:關卡不記錄原例外,`resultOf` 之 `kind` 為 `''`、`status` 為實際送出者;以 `takeover` 換成之串流送到一半出錯者,為 `sendFailed`.在 `attach` 後註冊之 `onPreResponse` 晚於關卡之出口:自行換成之回覆不論狀態碼都不算失敗,拋出例外而成為 5xx,或換成之串流送到一半出錯者,為 `sendFailed`;換成之串流於送出之前即出錯者,請求可能沒有回覆,請自行監聽其 `error`.自行以 `raw.res` 回覆而回傳 `h.abandon` 或 `h.close` 者,不論在 `attach` 之前或之後註冊都不算失敗,`status` 為 0;請求端於該函數返回前離開而回覆尚未送完者為 `aborted`(HTTP/1.1 之回覆已全部交給作業系統者視為已送完).返回之後才離開者關卡不再觀察,`kind` 為空字串、沒有紀錄,由使用端自己監聽.`aborted` 之判斷只適用於以 `raw.res` 之 `write`、`end` 送出者,不含 `raw.res.stream.respondWithFile`:以它送檔而請求端中途離開者,`kind` 亦為空字串.伺服器設定 `routes.validate` 內之驗證函數由 hapi 直接執行,拋出非 `Error` 之值或已凍結之例外時,hapi 會使行程出現未處理之 rejection;寫在路由之 `options.validate` 者沒有此問題.
 3. 外部模式只管關卡自己之路由.該伺服器之 404、預檢、其他路由、Host 格式不合之 400、比對路由之前即因語法錯誤而回之 400 都是原樣;只有請求目標不含路徑者不屬任何路由,由關卡回 400.
 4. `selfGuarded` 之路由由註冊它的套件自行負責,關卡只查來源.自行處理串流本體之 `selfGuarded` 路由請設 `payload.parse: false`.關卡不監看其回覆之串流:於送出之前即出錯者,請求可能沒有回覆.同一個串流不可經由兩份不同安裝之本套件交出.
@@ -516,8 +518,19 @@ let checkRoutes = async ({ gate, uri, expected }) => {
 20. 於 hapi 解析本體之前(驗證方案之 `authenticate`,或在 `attach` 後註冊之 `onPreAuth`)自行讀取 `req.raw.req` 者,受本體時限約束(含串流路由):此時分辨不出是使用端在讀取,還是 hapi 在收下丟棄,逾時即停止接收.請移到 `onPostAuth` 或其後(非串流路由此時可直接用 `req.payload`).須留在原處者,串流路由與 `payload.timeout` 設為 `false` 之路由改以 `data` 事件讀取(不用 `for await` 與 `readable` 事件)即不受限;其餘路由兩種讀法都受限,須調高 `payload.timeout`.
 21. `method` 為 `'GET'` 或 `'*'` 之路由收到帶本體之 `GET`、`HEAD` 時,hapi 不讀取也不丟棄該本體,故不受本體時限約束:沒有人讀取者照常回覆;由使用端自行讀取 `req.raw.req` 者,請求端停住時由 `options.timeout.server` 結束(兩種協定皆為 503 `unavailable`).沒有設定者,HTTP/1.1 由 Node 監聽器之 `requestTimeout` 結束(預設 5 分鐘,回 400);HTTP/2 沒有預設之時限,`options.timeout.socket` 對它亦不起作用,須設定 `options.timeout.server` 或監聽器自己之 `setTimeout`(計算整條連線之閒置時間,同一連線上有其他請求在收送時不會到期).HTTP/2 之 `HEAD` 不同:`options.timeout.server` 只送出 503,串流與 `response` 事件要到請求端關閉才結束,須由監聽器之 `setTimeout` 結束;本體未收完而沒有人讀取者亦同,回覆照常送出而串流仍留著(沒有關卡之 hapi 亦同).
 
+## Breaking changes
+
+晚於 1.0.4 之版本:
+
+| 情況 | 改前 | 改後 | 使用端該怎麼改 |
+|---|---|---|---|
+| `pre` 或 `ext` 之項目不是純物件(如類別之實例),而其函數拋錯、reject,或回傳 `Error`、`h.continue` 以外之 Symbol | 依 hapi 之處理,不一定為失敗 | 與純物件相同:依〈失敗表〉回覆(一般例外為 500 `handlerError`)並記錄一筆;除 `ext.onPostHandler` 外,處理函數不執行 | 不必改.原以 `pre` 之 `failAction` 拋錯而仍要執行處理函數者,改為回傳要放入 `req.pre` 之值 |
+| `pre` 之 `failAction` 回傳 `h.continue` | 500,本體為 hapi 之形狀,沒有紀錄,`resultOf` 之 `kind` 為 `''` | 500 `handlerError`,本體為關卡之形狀,記錄一筆 | 要執行處理函數者,改為回傳要放入 `req.pre` 之值 |
+| `createServGate` 之 `opt.funLog`、`opt.logDetail` | getter 讀兩次;在 `Object.prototype` 上者亦採用 | 各讀一次;只採用 `opt` 自己之鍵 | 直接寫在 `opt` 內 |
+
 ## 版本說明
 
+- 晚於 1.0.4:行為之改變見〈Breaking changes〉;〈路由之宣告〉〈兩種掛載模式〉〈其餘成員〉〈失敗表〉〈界限〉第 1 點之說明改為與實際之狀態碼相符.
 - 1.0.2:請求本體之後還有不合語法之內容者,回 400 而服務照常;例外之 `connection` 標頭恰為 `close` 者,回覆保留之(限 HTTP/1.1);處理函數、`pre` 等所給之物件連是否為串流都無法判斷者(讀取其 `pipe` 或 `then` 即拋錯),回 500 而 `kind` 為 `handlerError`;本體時限到期而已中斷連線之請求恆只記 `bodyTimeout` 一筆,`resultOf` 亦同;在 `attach` 後註冊之 `onRequest` 以串流回覆,而該串流送到一半出錯或提早關閉者,為 `sendFailed`;`verify`、`can` 回傳之 Promise 自帶 `Symbol.toStringTag` 者照常等候.
 
 ## Documentation

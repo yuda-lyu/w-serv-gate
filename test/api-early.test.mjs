@@ -325,7 +325,7 @@ describe('api-early', function() {
                         let [kind, , status] = record
                         assert.deepEqual([brief(r), r.headers['set-cookie'].split(';')[0]], [reply, 'c=v'])
                         assert.deepEqual([m.results, logs], [[{ gate: 'login', kind, status }], [record, ...lates]])
-                        if (got instanceof PassThrough) {
+                        if (name === 'a stream') { //依案例而不依所得之值, 否則處理函數沒有執行時不會斷言
                             assert.equal(got.destroyed, true, 'the stream is closed')
                         }
                     })

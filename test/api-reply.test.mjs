@@ -206,9 +206,11 @@ describe('api-reply', function() {
                 },
                 'read out': async () => {
                     let s = Readable.from([Buffer.from('a')], { objectMode: false })
+                    let text = ''
                     for await (let c of s) {
-                        assert.equal(String(c), 'a')
+                        text += c
                     }
+                    assert.equal(text, 'a')
                     return s
                 },
                 'closed': async () => {
@@ -281,8 +283,14 @@ describe('api-reply', function() {
                 }
                 let reads = {
                     'for await': async (s) => {
-                        for await (let c of s) {
-                            assert.equal(String(c), 'part')
+                        let text = ''
+                        try {
+                            for await (let c of s) {
+                                text += c
+                            }
+                        }
+                        finally { //串流出錯而結束, 仍須已讀到先送出之部分
+                            assert.equal(text, 'part')
                         }
                     },
                     'pipeline': (s) => pipeline(s, new PassThrough().resume()),

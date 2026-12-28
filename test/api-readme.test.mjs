@@ -2,10 +2,11 @@ import assert from 'assert/strict'
 import fs from 'fs'
 import path from 'path'
 import { fileURLToPath, pathToFileURL } from 'url'
-import { JSON_TYPE, brief, call, sleep, until, useKit } from './tools/gateKit.mjs'
+import Boom from '@hapi/boom'
+import { AUTH, BIN_TYPE, F401, F404, F500, JSON_TYPE, TOKEN, brief, call, fail, rawCall, sleep, until, useKit } from './tools/gateKit.mjs'
 
 
-//規格第8節與10.2: README之範例逐字可執行. 範例只有README一份, 本檔取出後只換匯入路徑與埠號, 於檔末加上匯出
+//規格第8節與10.2: README之範例逐字可執行, 各表所寫之例外情形與實際狀態碼相符. 範例只有README一份, 本檔取出後只換匯入路徑與埠號, 於檔末加上匯出
 
 
 let fdTest = path.dirname(fileURLToPath(import.meta.url))
@@ -250,6 +251,114 @@ describe('api-readme', function() {
             await sleep(0)
             assert.equal(kit.logs.length, 1)
             assert.match(kit.texts()[0], /\[my-files\]/)
+        })
+
+    })
+
+    describe('what the tables say about the special cases is what the service replies', function() {
+        //says, 該句須恰出現一次; 改寫該句者, 須一併核對同一案所實跑之狀態碼
+        let says = (text) => assert.equal(md.split(text).length, 2, text)
+        let F400 = fail(400, 'bad request', 'badRequest')
+        let F415 = fail(415, 'unsupported media type', 'badMediaType')
+        let ok = () => 'reached'
+        let toss = (make) => (...args) => {
+            throw make(...args)
+        }
+        let quiet = { funLog: () => {} }
+
+        it('HEAD is not declared, and a GET route serves it', async function() {
+            says('- `HEAD` 不另外宣告(宣告者由 hapi 拒絕):`GET` 與 `*` 之路由即處理同一路徑之 `HEAD`,檢查相同.')
+            let m = await kit.start({ defs: { method: 'GET', path: '/a', gate: 'login', handler: ok } })
+            assert.throws(() => m.gate.route({ method: 'HEAD', path: '/b', gate: 'login', handler: ok }), /Cannot set HEAD route/)
+            assert.deepEqual([(await m.call('HEAD', '/a')).status, (await m.call('HEAD', '/a', { headers: AUTH })).status], [401, 200])
+        })
+
+        it('a request target that is a url with only a host', async function() {
+            says('| 請求目標不含路徑(如 `x://主機`;`http`、`https` 等網址只有主機名稱者,路徑為 `/`,不屬此列) |')
+            for (let attach of [undefined, { external: true }]) {
+                let m = await kit.start({ attach, opt: quiet, defs: { method: 'GET', path: '/', gate: 'login', handler: ok } })
+                let ask = async (target, ...more) => brief(await rawCall(m.port, [`GET ${target} HTTP/1.1`, 'Host: h.test', ...more]))
+                assert.equal(await ask('x://h.test'), F400)
+                for (let target of ['http://h.test', 'https://h.test']) {
+                    assert.deepEqual([await ask(target), await ask(target, `Authorization: Bearer ${TOKEN}`)], [F401, '200 reached'], target)
+                }
+            }
+            let m = await kit.start({ defs: { method: 'GET', path: '/a', gate: 'login', handler: ok } })
+            assert.equal(brief(await rawCall(m.port, ['GET http://h.test HTTP/1.1', 'Host: h.test'])), F404)
+        })
+
+        it('errors thrown by a function of options.validate', async function() {
+            says('`genFail` 寫在 `options.validate` 之函數內者無效,回 400 `badRequest`:驗證函數所拋之例外都視為輸入不合,只有 Boom 依其狀態碼回覆(見〈失敗表〉).')
+            let gate = null
+            let before = (server, g) => {
+                gate = g
+            }
+            for (let [make, reply] of [
+                [() => new Error('x'), F400],
+                [() => gate.genFail('a', 422, 'b'), F400],
+                [() => Boom.forbidden('x'), fail(403, 'forbidden', 'forbidden')],
+                [() => Boom.conflict('x'), fail(409, 'conflict', 'clientError')],
+                [() => Boom.serverUnavailable('x'), fail(503, 'service unavailable', 'unavailable')],
+                [() => Boom.badGateway('x'), F500],
+            ]) {
+                assert.equal(brief(await kit.one(ok, { before, opt: quiet, options: { validate: { query: toss(make) } } })), reply)
+            }
+        })
+
+        it('a path that can not be decoded, a content type that is not legal, and content after the body', async function() {
+            says('| 本體或 `content-type` 之格式不合、cookie 不合、`validate` 不通過;帶參數之路由之路徑無法解碼(含預檢;沒有比對到這種路由者為 404 `notFound`);請求目標不含路徑;以 400 回覆之[本體之後還有不合語法之內容](見〈界限〉第 1 點) |')
+            says('請求帶 `connection: close` 而尚未回覆者,以此 400 作為該請求之回覆')
+            let m = await kit.start({ defs: [{ method: 'GET', path: '/p/{x}', gate: 'login', handler: ok }, { method: 'POST', path: '/a', gate: 'login', handler: ok }] })
+            assert.equal(brief(await m.call('GET', '/p/%zz', { headers: AUTH })), F400)
+            assert.equal(brief(await m.call('GET', '/%zz', { headers: AUTH })), F404)
+            assert.equal(brief(await m.call('POST', '/a', { headers: { ...AUTH, 'content-type': 'nope' }, body: '{}' })), F400)
+            let ask = (connection) => rawCall(m.port, ['POST /a HTTP/1.1', 'Host: h.test', `Authorization: Bearer ${TOKEN}`, 'Content-Type: application/json', 'Content-Length: 2', `Connection: ${connection}`], '{}x')
+            assert.equal(brief(await ask('close')), F400)
+            assert.equal((await ask('keep-alive')).status, 200)
+        })
+
+        it('content-encoding on a stream route', async function() {
+            says('| 內容型別不允許;串流路由帶 `content-encoding`(`payload.parse` 為 `false` 者除外) |')
+            for (let [parse, reply] of [[true, F415], ['gunzip', F415], [false, '200 reached']]) {
+                let r = await kit.one(ok, { method: 'POST', options: { payload: { output: 'stream', parse } }, req: { headers: { ...AUTH, ...BIN_TYPE, 'content-encoding': 'gzip' }, body: 'x' } })
+                assert.equal(brief(r), reply, String(parse))
+            }
+        })
+
+        it('values returned by the functions of a route', async function() {
+            says('| 路由函數(處理函數、`pre`、`ext`、`failAction`)拋錯、reject,或回傳 `Error`、`undefined`、Symbol(可回傳者見下) |')
+            says('- 路由函數可回傳 `h.continue`:處理函數為 204;`pre`、`ext`、`validate.failAction`、`response.failAction` 為繼續往下執行;`pre` 之 `failAction` 不可,仍為 500.`pre` 之 `failAction` 回傳 `undefined` 者為繼續往下執行.')
+            let go = (q, h) => h.continue
+            let no = () => undefined
+            let bad = toss(() => new Error('x'))
+            let places = [
+                ['pre', (f) => ({ pre: [f] }), '200 reached', F500],
+                ['onPreHandler', (f) => ({ ext: { onPreHandler: { method: f } } }), '200 reached', F500],
+                ['validate.failAction', (f) => ({ validate: { query: bad, failAction: f } }), '200 reached', F500],
+                ['response.failAction', (f) => ({ response: { schema: bad, failAction: f } }), '200 reached', F500],
+                ['the failAction of pre', (f) => ({ pre: [{ method: bad, failAction: f }] }), F500, '200 reached'],
+            ]
+            for (let [place, make, ...replies] of places) {
+                let got = []
+                for (let f of [go, no]) {
+                    got.push(brief(await kit.one(ok, { opt: quiet, options: make(f) })))
+                }
+                assert.deepEqual(got, replies, place)
+                assert.equal(brief(await kit.one(ok, { opt: quiet, options: make(() => new Error('x')) })), F500, place)
+            }
+            assert.deepEqual([brief(await kit.one(go)), brief(await kit.one(no, { opt: quiet }))], ['204', F500])
+        })
+
+        it('the text of a Boom of 4xx', async function() {
+            says('| 路由函數或驗證函數拋出其他 4xx 之 Boom | 同狀態碼之上列 `kind`,沒有者為 `clientError` | 原狀態碼 | 同狀態碼之上列 `msg`,沒有者為該狀態碼之標準文字小寫(沒有標準文字者為 `bad request`) |')
+            for (let [statusCode, reply] of [
+                [411, fail(411, 'content-length is required', 'lengthRequired')],
+                [422, fail(422, 'unprocessable entity', 'clientError')],
+                [499, fail(499, 'bad request', 'clientError')],
+            ]) {
+                let f = toss(() => new Boom.Boom('x', { statusCode }))
+                assert.deepEqual([brief(await kit.one(f)), brief(await kit.one(ok, { options: { pre: [f] } }))], [reply, reply])
+            }
         })
 
     })

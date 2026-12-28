@@ -46,7 +46,7 @@ let toOrigins = (v) => {
  * 讀取createServGate之選項; 不合時拋錯, 訊息只含鍵名與規定, 不含輸入值
  *
  * @param {Object} opt 輸入選項物件, 各鍵見createServGate
- * @returns {Object} 回傳選項讀取結果物件: 未給之token、verify、can、allowedHosts、allowedOrigins、toReply為null, tokenHeader為小寫, allowedHosts為主機名稱陣列, hasFunLog為是否已給opt.funLog
+ * @returns {Object} 回傳選項讀取結果物件: 未給之token、verify、can、allowedHosts、allowedOrigins、toReply、funLog為null, tokenHeader為小寫, allowedHosts為主機名稱陣列, logDetail為原值(由wsemi之getDiag判定)
  */
 function readGateOpt(opt) {
     let fail = (msg) => {
@@ -102,7 +102,8 @@ function readGateOpt(opt) {
         checkTimeoutMs: rd.int('checkTimeoutMs', 10000, { min: 1, use: 'timer' }),
         toReply: rd('toReply', null, isfun),
         tag: rd('tag', 'w-serv-gate', isestr),
-        hasFunLog: isfun(rd.read('funLog')),
+        funLog: rd('funLog', null, isfun),
+        logDetail: rd.read('logDetail'),
     }
 }
 

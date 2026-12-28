@@ -49,7 +49,8 @@ let namesOf = ({ method, path, vhost }, plugin) => {
  */
 function genGate(opt, limits) {
     let cfg = named('createServGate', () => readGateOpt(opt))
-    let diag = getDiag(opt, { secrets: cfg.token === null ? [] : [cfg.token], safeKeys: ['kind', 'reason', 'route', 'status'] })
+    let { funLog, logDetail } = cfg //getDiag自行讀取所收物件之各鍵(含原型上者), 故只交出讀取結果, 不交出opt
+    let diag = getDiag({ funLog, logDetail }, { secrets: cfg.token === null ? [] : [cfg.token], safeKeys: ['kind', 'reason', 'route', 'status'] })
 
     let server = null
     let selfNames = [] //selfGuarded各路由之名稱
@@ -162,7 +163,7 @@ function genGate(opt, limits) {
             selfNames = selfGuarded.map(nameRoute)
             policy.external = external
         })
-        let safe = cfg.hasFunLog ? {} : undefined //funLog之第二引數恆為物件, 使用端可直接取其各鍵
+        let safe = cfg.funLog !== null ? {} : undefined //funLog之第二引數恆為物件, 使用端可直接取其各鍵
         if (cfg.usePublic) {
             diag(`[${cfg.tag}] no verification is set, anyone who can connect can use this service; set ${cfg.nameVerify} to require it`, safe, undefined, 'warn')
         }
