@@ -198,6 +198,8 @@ describe('unit-options', function() {
                 { route: ok, ext: ok, info: s.info, settings: s.settings },
                 { route: ok, table: ok, info: s.info, settings: s.settings },
                 { ext: ok, table: ok, info: s.info, settings: s.settings },
+                { route: ok, ext: ok, table: ok, info: s.info, settings: s.settings, events: { on: ok } },
+                { route: ok, ext: ok, table: ok, info: s.info, settings: s.settings, events: { removeListener: ok } },
             ]
             for (let v of fakes) {
                 throwsWith(() => createServGate({ token: 'a' }).attach(v), 'attach: invalid server: must be a hapi server')

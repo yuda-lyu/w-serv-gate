@@ -1,6 +1,6 @@
 {
   "name": "w-serv-gate",
-  "version": "1.0.6",
+  "version": "1.0.7",
   "description": "為hapi伺服器之路由提供驗證、授權、來源檢查與統一錯誤回覆之關卡",
   "main": "dist/w-serv-gate.umd.js",
   "dependencies": {
@@ -8,10 +8,10 @@
   },
   "devDependencies": {
     "@hapi/boom": "^10.0.1",
-    "@hapi/hapi": "^21.4.14",
+    "@hapi/hapi": "^21.4.15",
     "@hapi/inert": "^7.1.3",
-    "w-package-tools": "^1.1.46",
-    "w-playwright": "^1.0.19"
+    "w-package-tools": "^1.1.47",
+    "w-playwright": "^1.0.20"
   },
   "scripts": {
     "test": "mocha --parallel \"test/*.test.mjs\" --timeout 180000",

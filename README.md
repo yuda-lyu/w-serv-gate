@@ -345,7 +345,7 @@ attach: invalid routes: must be registered with gate.route or listed in opt.self
 
 | 成員 | 簽章 | 說明 |
 |---|---|---|
-| `check` | `(定義或其陣列) => {}` | 只檢查路由定義而不註冊,檢查與訊息和 `gate.route` 相同,`attach` 之前亦可呼叫(此時不檢查伺服器之設定).由 hapi 自己拒絕者不在內 |
+| `check` | `(定義或其陣列) => {}` | 只檢查路由定義而不註冊,檢查與訊息和 `gate.route` 相同,`attach` 之前亦可呼叫(此時不檢查伺服器之設定).不在內者:由 hapi 自己拒絕者;`server.rules` 與處理函數之 `defaults` 所給之 `ext`,只有 `gate.route` 於註冊時查得出 |
 | `table` | `() => [{ method, path, vhost, gate }]` | 伺服器上實際註冊之全部路由.`gate` 為 `'public'`、`'login'`、`{ can }`、`'selfGuarded'` 或 `null`(沒有宣告) |
 | `tokenOf` | `(req) => String` | 請求所帶之權杖,沒有為 `''`.公開路由上亦可用,但該值未經驗證 |
 | `resultOf` | `(req) => { gate, kind, status }` | 本請求之結果,供 `server.events.on('response')` 之紀錄器用.成敗看 `status`(0 表示沒有回覆,或由使用端自行以 `raw.res` 回覆);`kind` 為 `''` 只表示關卡沒有記到失敗:`selfGuarded` 之路由、別人之路由、處理函數自己回之 4xx 與 5xx 亦為 `''`.路由比對前就被拒者(自建伺服器之 Host 或 Origin 不合,請求目標不含路徑)與未知路徑,`gate` 為 `null`.回覆已開始送出後才失敗者,`status` 可能與送出者不同,以 `kind` 為準 |

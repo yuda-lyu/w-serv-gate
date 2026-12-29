@@ -4,7 +4,9 @@ import { PassThrough, Readable } from 'stream'
 import util from 'util'
 import { fileURLToPath } from 'url'
 import Boom from '@hapi/boom'
+import Hapi from '@hapi/hapi'
 import inert from '@hapi/inert'
+import createServGate from '../src/createServGate.mjs'
 import genGate from '../src/_genGate.mjs'
 import { AUTH, F401, F500, JSON_TYPE, LIMITS, TOKEN, brief, call, call2, genH2, sleep, until, useKit } from './tools/gateKit.mjs'
 
@@ -90,6 +92,19 @@ describe('api-log', function() {
             let r = await m.call(...ask)
             assert.equal(r.status, row[2], row[1])
             assert.deepEqual(seen, [row])
+        }
+    })
+
+    it('the notes of attach have their reasonCode and no kind', async function() {
+        for (let [opt, external, codes] of [
+            [{ usePublic: true }, false, ['noVerification']],
+            [{ token: 'a' }, true, ['externalOnly']],
+            [{ usePublic: true }, true, ['noVerification', 'externalOnly']],
+            [{ token: 'a' }, false, []],
+        ]) {
+            let seen = []
+            createServGate({ ...opt, funLog: (label, safe) => seen.push(safe) }).attach(Hapi.server(), { external })
+            assert.deepEqual(seen, codes.map((reasonCode) => ({ reasonCode })))
         }
     })
 

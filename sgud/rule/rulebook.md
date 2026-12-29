@@ -69,7 +69,7 @@
 
 - 規則:使用端函數不可未經外包就交給 hapi.外包後,其任何結果皆能得到回覆,所拋之例外皆先經 `_toHapiError`.
 - 規則:hapi 組成一條路由之設定時,依序合併伺服器之 `routes`、物件形式處理函數之 `defaults`、`server.rules`(各層外掛)、路由之 `options`,後者優先,陣列整個取代.故函數不只來自路由之 `options`,逐一處置見下列第二張表;新增一種來源或 hapi 升版時須重新盤點該表.
-- 規則:伺服器層之 `routes.ext` 由 `_buildRoute` 外包後併入各路由之 `ext`(hapi 於建立伺服器時即複製其函數,事後改寫 `server.settings` 無效);路由自己之同名擴充點整個取代之,與 hapi 相同.不改寫 `server.settings`:不屬關卡之路由仍執行原函數.
+- 規則:伺服器層之 `routes.ext` 由 `_buildRoute` 外包後併入各路由之 `ext`(hapi 於建立伺服器時即複製其函數,事後改寫 `server.settings` 無效);路由自己之同名擴充點整個取代之,值為 `undefined` 者視為未給,皆與 hapi 相同.不改寫 `server.settings`:不屬關卡之路由仍執行原函數.
 - 規則:註冊時才併入之 `ext`(`server.rules`、`defaults`)無法外包,註冊後由 `_hasOuterExt` 找出(函數不在 `_guardRouteFun` 之 `isGuarded` 名單內者),依 R3 不接受該路由並拋錯.hapi 自己之錯誤優先拋出.
 - 規則:`pre` 與 `ext` 之項目以 hapi 之判準辨認(`_buildRoute` 之 `isItem`:物件而非陣列),逐鍵取出後另組純物件並外包.不可以 `isPlainObj` 辨認:hapi 照收類別之實例,亦讀取原型上之鍵,其函數即沒有外包.型別不合者(如 `ext.onPreHandler` 直接給函數)原樣交出,由 hapi 拒絕.
 - 規則:`pre` 之 `failAction` 回傳 `h.continue` 亦為失敗(`_guardRouteFun` 之 `noContinue`);其餘位置之 `h.continue` 照 hapi 之定義.
@@ -119,7 +119,7 @@
 ## R8 選項只讀一次,安全類選項嚴格
 
 - 規則:選項只由 `src/_readGateOpt.mjs` 讀取,之後一律用讀取結果;關係到誰能進來者(`token`、`verify`、`can`、`usePublic`、`tokenHeader`、`allowedHosts`、`allowedOrigins`)無效即拋錯,其餘(含 `nameVerify`、`nameExternal`、`nameSelfGuarded`)改用預設.未知鍵拋錯.陣列取副本.
-- 規則:只檢查而不註冊之 `gate.check` 與 `gate.route` 共用 `_genGate` 之 `readDefs`,不得另寫檢查;`attach` 之前沒有伺服器,只略過取決於伺服器設定之 `routes.json.escape` 一項.
+- 規則:只檢查而不註冊之 `gate.check` 與 `gate.route` 共用 `_genGate` 之 `readDefs`,不得另寫檢查;`attach` 之前沒有伺服器,只略過取決於伺服器設定之 `routes.json.escape` 一項.`server.rules` 與處理函數之 `defaults` 所給之 `ext` 於註冊時才查得出,`gate.check` 恆不檢查(README〈其餘成員〉寫明).
 - 交給 wsemi `getDiag` 者為讀取結果 `{ funLog, logDetail }`,不可為 `opt`:它自行讀取所收物件之各鍵(含原型上者),直接給 `opt` 即讀第二次.盤點:`git grep --untracked -nE "getDiag\(" -- src`(1 處).
 - `attach` 之參數由 `_readAttachArgs`、路由定義由 `_readRouteDefs`(RULES 表)讀取,做法相同.
 - `createServGate` 與 `attach` 之未知鍵都以 `_hasUnknownKey` 判斷而拋錯;`genFail` 之第四引數只取 `data` 與 `cause`,其他鍵忽略(刻意不套:它在處理失敗時才呼叫,拋錯會蓋掉原本之失敗).

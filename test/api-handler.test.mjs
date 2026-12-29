@@ -249,6 +249,10 @@ describe('api-handler', function() {
                 seen.length = 0
                 r = await kit.one(ok, { serverOpt: { routes: { ext } }, options: { ext: { onPreHandler: { method: mark('route'), options: { bind: { id: 7 } } } } } })
                 assert.deepEqual([brief(r), seen], ['200 reached', [['server onPostAuth', undefined], ['route', 7]]])
+                //undefined為未給, 伺服器層者照常執行(hapi之定義)
+                seen.length = 0
+                r = await kit.one(ok, { serverOpt: { routes: { ext: { ...ext, onPostHandler: undefined } } }, options: { ext: { onPostAuth: undefined } } })
+                assert.deepEqual([brief(r), seen.map(([name]) => name)], ['200 reached', ['server onPostAuth', 'server 1', 'server 2', 'server 3']])
                 r = await kit.one(ok, { serverOpt: { routes: { ext: { onPreHandler: { method: (q, h) => h.response('stop').code(409).takeover() } } } } })
                 assert.deepEqual([brief(r), r.n, r.result.kind], ['409 stop', 0, ''])
                 assert.deepEqual(kit.logs, [])

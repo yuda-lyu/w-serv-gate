@@ -24,7 +24,7 @@ let wrapPre = (item, { throwError, stopError }) => {
 }
 
 
-//wrapExt, 外包ext內之全部函數({ 擴充點: { method, options }或其陣列 }, method可為函數陣列); 型別不合者原樣交給hapi拒絕
+//wrapExt, 外包ext內之全部函數({ 擴充點: { method, options }或其陣列 }, method可為函數陣列); 型別不合者原樣交給hapi拒絕, undefined同hapi視為未給
 let wrapExt = (ext, throwError) => {
     let wrapEvent = (ev) => {
         if (!isItem(ev)) {
@@ -33,7 +33,7 @@ let wrapExt = (ext, throwError) => {
         let { method, options, ...others } = ev //同wrapPre
         return { ...others, method: [].concat(method).map((v) => guardRouteFun(v, throwError)), options }
     }
-    return Object.fromEntries(Object.entries(ext).map(([k, v]) => [k, [].concat(v).map(wrapEvent)]))
+    return Object.fromEntries(Object.entries(ext).filter(([, v]) => v !== undefined).map(([k, v]) => [k, [].concat(v).map(wrapEvent)]))
 }
 
 
