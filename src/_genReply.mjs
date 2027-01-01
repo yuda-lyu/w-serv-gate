@@ -1,4 +1,5 @@
 import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import pm2resolve from 'wsemi/src/pm2resolve.mjs'
 import isSpecial from './_isSpecial.mjs'
 import judgeSource from './_judgeSource.mjs'
 import { afterSteps } from './_keepReply.mjs'
@@ -11,7 +12,7 @@ let NO_ERROR = 0
 //toText, 序列化為JSON文字; 不是純物件或無法序列化者拋錯
 let toText = (v) => {
     if (!isPlainObj(v)) {
-        Promise.resolve(v).catch(() => {}) //回傳Promise者不採用, 其reject不可成為未處理之rejection
+        pm2resolve(async () => v)() //回傳Promise者不採用, 其reject不可成為未處理之rejection; 經async函數交回者, 改了型別標籤之Promise亦收得到
         throw new Error('must be a plain object')
     }
     let text = JSON.stringify(v)

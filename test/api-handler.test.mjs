@@ -1092,6 +1092,12 @@ describe('api-handler', function() {
             'returns a promise that rejects': async () => {
                 throw new Error(SECRET)
             },
+            'returns a promise with its own tag that rejects': () => Object.defineProperty(Promise.reject(new Error(SECRET)), Symbol.toStringTag, { value: 'X' }),
+            'returns a class instance with a then that rejects': () => new (class {
+                then(resolve, reject) {
+                    reject(new Error(SECRET))
+                }
+            })(),
             'returns undefined': () => undefined,
             'returns null': () => null,
             'returns a string': () => 'x',
