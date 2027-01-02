@@ -1,9 +1,9 @@
 import crypto from 'crypto'
 import askCheck from './_askCheck.mjs'
-import holdBody from './_holdBody.mjs'
 import isOver from './_isOver.mjs'
 import judgeSource from './_judgeSource.mjs'
 import judgeStreamBody from './_judgeStreamBody.mjs'
+import readCheckReply from './_readCheckReply.mjs'
 import readToken from './_readToken.mjs'
 
 
@@ -27,7 +27,7 @@ let stopOver = (req, h, { ok }, { released }) => {
 /**
  * 產生路由之關卡函數(掛於路由層之onPreAuth, 早於hapi讀本體)
  *
- * 依序: 路由沒有被gate.route拒絕 → 來源 → opt.token或opt.verify → opt.can → 串流路由之標頭 → 設本體時限 → 記為已放行; 任一步不通過或拋錯皆回覆失敗, 不讀本體
+ * 依序: 路由沒有被gate.route拒絕 → 來源 → 路由之gate.check, 沒有者為opt.token或opt.verify → opt.can → 串流路由之標頭 → 設本體時限 → 記為已放行; 任一步不通過或拋錯皆回覆失敗, 不讀本體
  *
  * @param {Object} ctx 輸入關卡之內部物件
  * @param {Object} ctx.cfg 輸入選項讀取結果物件
@@ -73,7 +73,7 @@ function genGuard({ cfg, policy, stateOf, bodyTimer, deny, isRefused }) {
             }
 
             if (gate !== 'public') {
-                let r = await verify(req)
+                let r = gate.check === undefined ? await verify(req) : await askCheck('check', gate.check, genArg(req), cfg.checkTimeoutMs, readCheckReply)
                 if (isOver(req, state)) {
                     return stopOver(req, h, r, state)
                 }
@@ -98,7 +98,6 @@ function genGuard({ cfg, policy, stateOf, bodyTimer, deny, isRefused }) {
             }
 
             bodyTimer.startRoute(req)
-            holdBody(req)
             state.passed = decl
             let pipe = req.raw.res.stream || req.raw.res //HEAD之HTTP/2, 請求端離開時raw.res不發close
             pipe.once('close', () => {

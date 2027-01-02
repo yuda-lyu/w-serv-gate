@@ -19,6 +19,11 @@ let reasons = {
     canThrew: 'can threw',
     canTimeout: 'can is not finished in time',
     canBadValue: 'can returned a value other than true or false',
+    checkFalse: 'the check of the route returned false',
+    checkReply: 'the check of the route returned a reply',
+    checkThrew: 'the check of the route threw',
+    checkTimeout: 'the check of the route is not finished in time',
+    checkBadValue: 'the check of the route returned a value other than true, false or a valid { reply }',
     badHeaders: 'refused by headers',
     gateThrew: 'the gate threw',
 

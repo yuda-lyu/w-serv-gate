@@ -101,18 +101,20 @@ let BADS = {
 describe('api-checks', function() {
     let kit = useKit()
 
-    //[選項鍵, 路由宣告, 失敗回覆, 種類, 狀態碼]
+    //[檢查函數之名稱, 給定檢查函數之設定{ gate, opt }, 失敗回覆, 種類, 狀態碼, 紀錄之主詞]
     let SIDES = [
-        ['verify', 'login', F401, 'unauthorized', 401],
-        ['can', { can: 'x' }, F403, 'forbidden', 403],
+        ['verify', (verify) => ({ gate: 'login', opt: { verify } }), F401, 'unauthorized', 401, 'verify'],
+        ['can', (can) => ({ gate: { can: 'x' }, opt: { can } }), F403, 'forbidden', 403, 'can'],
+        ['check', (check) => ({ gate: { check }, opt: {} }), F401, 'unauthorized', 401, 'the check of the route'],
     ]
-    for (let [key, gate, reply, kind, status] of SIDES) {
+    for (let [key, toCfg, reply, kind, status, subject] of SIDES) {
 
-        describe(`the result of opt.${key}`, function() {
+        describe(`the result of ${key === 'check' ? 'gate' : 'opt'}.${key}`, function() {
 
             for (let [name, fun] of Object.entries(GOODS)) {
                 it(`${name} passes`, async function() {
-                    let r = await kit.one(ok, { gate, opt: { [key]: fun } })
+                    let { gate, opt } = toCfg(fun)
+                    let r = await kit.one(ok, { gate, opt })
                     assert.deepEqual([brief(r), r.n, r.result], ['200 reached', 1, { gate, kind: '', status: 200 }])
                     assert.deepEqual(kit.logs, [])
                 })
@@ -120,17 +122,19 @@ describe('api-checks', function() {
 
             for (let [name, [fun, byServer, reason]] of Object.entries(BADS)) {
                 it(`${name} is refused`, async function() {
-                    let r = await kit.one(ok, { gate, opt: { [key]: fun, checkTimeoutMs: 60 } })
+                    let { gate, opt } = toCfg(fun)
+                    let r = await kit.one(ok, { gate, opt: { ...opt, checkTimeoutMs: 60 } })
                     assert.deepEqual([brief(r), r.n, r.result], [reply, 0, { gate, kind, status }])
                     let code = { 'threw': 'Threw', 'is not finished in time': 'Timeout' }[reason] || 'BadValue'
+                    let text = `${subject} ${reason}`.replace('route returned a value other than true or false', 'route returned a value other than true, false or a valid { reply }')
                     let logs = kit.safes().map((v) => [v.kind, v.reason, v.reasonCode, v.status, v.route])
-                    assert.deepEqual(logs, byServer ? [[kind, `${key} ${reason}`, `${key}${code}`, status, 'GET /a']] : [])
+                    assert.deepEqual(logs, byServer ? [[kind, text, `${key}${code}`, status, 'GET /a']] : [])
                     assert.equal(kit.texts().join().includes(SECRET), false)
                 })
             }
 
             it('is refused with a body that is not read', async function() {
-                let r = await kit.one(ok, { method: 'POST', gate, opt: { [key]: () => 1 }, req: { headers: { ...AUTH, ...BIN_TYPE, 'content-length': '40000000' }, body: 'abc', partial: true } })
+                let r = await kit.one(ok, { method: 'POST', ...toCfg(() => 1), req: { headers: { ...AUTH, ...BIN_TYPE, 'content-length': '40000000' }, body: 'abc', partial: true } })
                 assert.deepEqual([brief(r), r.n, r.headers.connection], [reply, 0, 'close'])
             })
 
@@ -141,7 +145,8 @@ describe('api-checks', function() {
                     let fun = () => new Promise((resolve, reject) => {
                         settle = () => late(resolve, reject)
                     })
-                    let r = await kit.one(() => ++n, { gate, opt: { [key]: fun, checkTimeoutMs: 40 } })
+                    let { gate, opt } = toCfg(fun)
+                    let r = await kit.one(() => ++n, { gate, opt: { ...opt, checkTimeoutMs: 40 } })
                     assert.equal(brief(r), reply)
                     settle()
                     let r2 = await r.m.call('GET', '/nope')
@@ -155,12 +160,188 @@ describe('api-checks', function() {
                     await sleep(60)
                     return true
                 }
-                assert.equal(brief(await kit.one(ok, { gate, opt: { [key]: fun, checkTimeoutMs: 5000 } })), '200 reached')
+                let { gate, opt } = toCfg(fun)
+                assert.equal(brief(await kit.one(ok, { gate, opt: { ...opt, checkTimeoutMs: 5000 } })), '200 reached')
             })
 
         })
 
     }
+
+    describe('a route with a check of its own', function() {
+        let R200 = { state: 'error', msg: 'no permission' }
+
+        //REPLIES, 可用之回覆: [檢查函數之reply, 狀態碼, 本體, 標頭(沒有者為undefined)]
+        let REPLIES = {
+            'only body: 401': [{ body: { err: 'x' } }, 401, '{"err":"x"}', {}],
+            'status 200': [{ status: 200, body: R200 }, 200, JSON.stringify(R200), {}],
+            'status 400': [{ status: 400, body: {} }, 400, '{}', {}],
+            'status 599': [{ status: 599, body: {} }, 599, '{}', {}],
+            'headers': [{ status: 429, body: {}, headers: { 'Retry-After': 5, 'allow': 'GET' } }, 429, '{}', { 'retry-after': '5', 'allow': 'GET' }],
+        }
+        for (let [mode, attach] of [['self', undefined], ['external', { external: true }]]) {
+            for (let [name, [reply, status, body, headers]] of Object.entries(REPLIES)) {
+                it(`${mode}, { reply } with ${name}: it is sent, the body is not read and the handler is not run`, async function() {
+                    let logs = []
+                    let gate = { check: async () => ({ reply }) }
+                    let req = { headers: { ...BIN_TYPE, 'content-length': '40000000' }, body: 'abc', partial: true }
+                    let toReply = () => ({ other: 1 }) //只用於內建之失敗, 不改寫檢查函數所給之內容
+                    let r = await kit.one(ok, { attach, method: 'POST', gate, opt: { verify: () => true, toReply, funLog: (label, safe) => logs.push(safe) }, req })
+                    assert.deepEqual([r.status, r.body, r.n, r.headers.connection], [status, body, 0, 'close'])
+                    assert.deepEqual([r.headers['retry-after'], r.headers.allow], [headers['retry-after'], headers.allow])
+                    assert.equal(r.headers['content-type'], 'application/json; charset=utf-8')
+                    assert.equal(r.headers['www-authenticate'], status === 401 ? 'Bearer' : undefined)
+                    assert.deepEqual(r.result, { gate, kind: 'unauthorized', status })
+                    assert.deepEqual(logs.filter((v) => v.kind !== undefined), [{ kind: 'unauthorized', reason: 'the check of the route returned a reply', reasonCode: 'checkReply', status, route: 'POST /a' }])
+                })
+            }
+        }
+
+        it('a { reply } is not logged to the console', async function() {
+            let r = await kit.one(ok, { gate: { check: () => ({ reply: { body: {} } }) } })
+            assert.deepEqual([r.status, kit.logs], [401, []])
+        })
+
+        //BAD_REPLIES, 不可用之回覆: 以內建之401回覆
+        let throwing = (key) => Object.defineProperty({}, key, {
+            enumerable: true,
+            get() {
+                throw new Error(SECRET)
+            },
+        })
+        let loop = {}
+        loop.a = loop
+        let BAD_REPLIES = {
+            'reply undefined': { reply: undefined },
+            'reply true': { reply: true },
+            'reply an array': { reply: [] },
+            'another key beside reply': { reply: { body: {} }, ok: true },
+            'another key in reply': { reply: { body: {}, statusCode: 400 } },
+            'no body': { reply: { status: 400 } },
+            'body a string': { reply: { body: 'x' } },
+            'body an array': { reply: { body: [1] } },
+            'body null': { reply: { body: null } },
+            'body that refers to itself': { reply: { body: loop } },
+            'body whose toJSON gives undefined': { reply: { body: { toJSON: () => undefined } } },
+            'status null': { reply: { body: {}, status: null } },
+            'status a string': { reply: { body: {}, status: '401' } },
+            'status 400.5': { reply: { body: {}, status: 400.5 } },
+            'status NaN': { reply: { body: {}, status: NaN } },
+            'status 199': { reply: { body: {}, status: 199 } },
+            'status 201': { reply: { body: {}, status: 201 } },
+            'status 302': { reply: { body: {}, status: 302 } },
+            'status 399': { reply: { body: {}, status: 399 } },
+            'status 600': { reply: { body: {}, status: 600 } },
+            'headers null': { reply: { body: {}, headers: null } },
+            'a header that is not in the list': { reply: { body: {}, headers: { 'set-cookie': 'a=1' } } },
+            'a header in the list beside one that is not': { reply: { body: {}, headers: { 'allow': 'GET', 'location': '/' } } },
+            'a header value with a line break': { reply: { body: {}, headers: { 'allow': 'GET\r\nx: 1' } } },
+            'the same header in two spellings': { reply: { body: {}, headers: { 'allow': 'GET', 'Allow': 'POST' } } },
+            'reply that can not be read': throwing('reply'),
+            'body that can not be read': { reply: throwing('body') },
+            'header that can not be read': { reply: { body: {}, headers: throwing('allow') } },
+        }
+        for (let [name, value] of Object.entries(BAD_REPLIES)) {
+            it(`${name} is refused as a value that is not valid`, async function() {
+                let r = await kit.one(ok, { gate: { check: () => value } })
+                assert.deepEqual([brief(r), r.n, kit.safes().map((v) => v.reasonCode)], [F401, 0, ['checkBadValue']])
+                assert.equal(kit.texts().join().includes(SECRET), false)
+            })
+        }
+
+        it('a body that is a promise that rejects is refused, and leaves no unhandled rejection', async function() {
+            let r = await kit.one(ok, { gate: { check: () => ({ reply: { body: Promise.reject(new Error(SECRET)) } }) } })
+            assert.deepEqual([brief(r), r.n, kit.safes().map((v) => v.reasonCode)], [F401, 0, ['checkBadValue']])
+        })
+
+        it('the reply is the one at the time it is returned', async function() {
+            let reply = { status: 400, body: { a: 1 } }
+            let toReply = () => ({})
+            let check = () => {
+                setImmediate(() => Object.assign(reply, { status: 500, body: { a: 2 } }))
+                return { reply }
+            }
+            assert.equal(brief(await kit.one(ok, { gate: { check }, opt: { toReply } })), '400 {"a":1}')
+        })
+
+        it('{ reply } is not accepted from opt.verify and opt.can', async function() {
+            let value = () => ({ reply: { status: 200, body: {} } })
+            assert.equal(brief(await kit.one(ok, { opt: { verify: value } })), F401)
+            assert.equal(brief(await kit.one(ok, { gate: { can: 'x' }, opt: { can: value } })), F403)
+            assert.deepEqual(kit.safes().map((v) => v.reasonCode), ['verifyBadValue', 'canBadValue'])
+        })
+
+        it('check gets the same as verify, and opt.verify and opt.can are not called', async function() {
+            let seen = []
+            let check = (v) => {
+                seen.push([Object.keys(v).sort(), v.token, v.method, v.path, v.req.query.token, v.req.payload])
+                return true
+            }
+            let other = () => {
+                seen.push('other')
+                return true
+            }
+            let m = await kit.start({ opt: { verify: other, can: other }, defs: { method: 'POST', path: '/items/{id}', gate: { check }, handler: ok } })
+            assert.equal(brief(await m.call('POST', '/items/5?token=t1', { headers: AUTH, body: '{"a":1}' })), '200 reached')
+            assert.deepEqual(seen, [[['method', 'path', 'req', 'token'], TOKEN, 'POST', '/items/{id}', 't1', undefined]])
+        })
+
+        //逐路由核對沒有漏驗: 每一種身分設定 × 每一種宣告, 只有該宣告所屬之檢查函數決定是否通過
+        let yes = () => true
+        let no = () => false
+        let SETTINGS = {
+            'opt.token, no token is sent': [{ token: TOKEN }, false],
+            'opt.verify refuses': [{ verify: no }, false],
+            'opt.verify passes': [{ verify: yes }, true],
+            'opt.usePublic': [{ usePublic: true }, true],
+        }
+        for (let [name, [opt, isLogin]] of Object.entries(SETTINGS)) {
+            it(`${name}: each route is decided by the check it declares`, async function() {
+                let gates = {
+                    '/public': ['public', true],
+                    '/login': ['login', isLogin],
+                    '/can-yes': [{ can: 'yes' }, isLogin],
+                    '/can-no': [{ can: 'no' }, false],
+                    '/check-yes': [{ check: yes }, true],
+                    '/check-no': [{ check: no }, false],
+                }
+                let ran = []
+                let defs = Object.entries(gates).flatMap(([path, [gate]]) => ['GET', 'POST'].map((method) => ({
+                    method,
+                    path,
+                    gate,
+                    handler: () => {
+                        ran.push(`${method} ${path}`)
+                        return 'x'
+                    },
+                })))
+                let m = await kit.start({ opt: { ...opt, can: (v) => v.name === 'yes' }, defs })
+                assert.deepEqual(m.gate.table().map((v) => `${v.method} ${v.path}`).sort(), defs.map((v) => `${v.method} ${v.path}`).sort())
+                for (let { method, path } of m.gate.table()) {
+                    let r = await m.call(method, path)
+                    assert.equal(r.status === 200, gates[path][1], `${method} ${path} ${r.status}`)
+                }
+                assert.deepEqual(ran.sort(), defs.filter((v) => gates[v.path][1]).map((v) => `${v.method} ${v.path}`).sort())
+            })
+        }
+
+        it('on HTTP/2 the refusal is also sent before the body ends', async function() {
+            let m = await kit.start({ serverOpt: genH2(), defs: { method: 'POST', path: '/a', gate: { check: () => ({ reply: { status: 200, body: R200 } }) }, handler: ok } })
+            let r = await call2(m.port, 'POST', '/a', { body: 'abc', stay: true })
+            assert.deepEqual([brief(r), r.rst, r.isHang], [`200 ${JSON.stringify(R200)}`, 0, undefined])
+        })
+
+        it('what is changed after the route is registered has no effect', async function() {
+            let gate = { check: no }
+            let m = await kit.start({ defs: { method: 'GET', path: '/a', gate, handler: ok } })
+            gate.check = yes
+            let [row] = m.gate.table()
+            assert.throws(() => {
+                row.gate.check = yes
+            }, TypeError)
+            assert.equal(brief(await m.call('GET', '/a')), F401)
+        })
+    })
 
     describe('how the checks are called', function() {
 

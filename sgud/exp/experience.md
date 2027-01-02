@@ -96,6 +96,15 @@
 - 自建模式於 `attach` 後註冊之 `onRequest` 自行回覆者,不經路由層之出口與 `onPostResponse`,而仍經伺服器層之 `onPreResponse`;`req.state` 為 `null`,cookie 之 `autoValue` 不執行.
 - 作為回覆之串流,其監聽須自取得起即有(規則 R18).以自訂之 `content-encoding`(`server.decoder`)可由測試決定本體何時解出,不必靠大檔與延時.
 
+### 1.7 未命中路由與本體損壞(2026-12-31 至 2027-01-02,`@hapi/hapi` 21.4.15 實測)
+
+- 伺服器沒有任何 `cors` 設定時,`OPTIONS` 沒有內建之預檢路由,`server.match` 回 `null`,hapi 回 404;任一處設了 `cors` 之後,內建之預檢路由對全部路徑之 `OPTIONS` 命中.
+- `server.match` 對不以 `/` 起首之路徑拋錯,而 hapi 自己比對時自第一個 `/` 起.路徑含無法解碼之跳脫碼者,`server.match` 亦拋錯,hapi 回 400.
+- HTTP/1.1 之請求行為 `mailto:a`、`data:,a`、`abc` 者由 Node 之解析器直接回 400,到不了 hapi;HTTP/2 以 `:scheme` 為 http、https 以外之值時才送得到.
+- hapi 於本體尚未收完而要回覆失敗時,先收完其餘本體才送出;故測試「本體損壞」者,損壞之後仍須送出結束之分塊,否則等不到 400.
+- hapi 21.4.15 所用之 `@hapi/subtext` 已對解壓、multipart 各部分與存檔之串流掛 `error` 之監聽.逐一於記憶體內拿掉上游之各行再跑同一批案:拿掉解壓或各部分者,未捕捉之例外立即出現;拿掉存檔之兩行者,本批案仍全綠,表示該兩行之情形(收取途中寫檔失敗)沒有案.
+- `output: 'file'` 遇分塊長度不合語法者,沒有關卡之 hapi 亦留下 1 個暫存檔.
+
 ## 二、測試
 
 - 整檔之案同時失敗時先看 `afterEach`:其中一案失敗會使同檔其餘案不執行,修好後才看得到其餘之失敗.本輪因此第二輪才發現 `pre` 之 `failAction` 之問題.

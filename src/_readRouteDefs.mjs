@@ -4,7 +4,8 @@ import isfun from 'wsemi/src/isfun.mjs'
 import nameRoute from './_nameRoute.mjs'
 
 
-//readGate, 讀取宣告: 不合者回傳null; { can }取副本並凍結, 使其後之改寫(含自gate.table()取得者)不影響授權
+//readGate, 讀取宣告: 不合者回傳null; 物件者恰有can或check一個鍵, 取副本並凍結, 使其後之改寫(含自gate.table()取得者)不影響授權
+//can與check不可並用: check取代opt.verify, 而opt.can以已通過opt.verify為前提
 let readGate = (gate) => {
     if (gate === 'public' || gate === 'login') {
         return gate
@@ -12,8 +13,10 @@ let readGate = (gate) => {
     if (!isPlainObj(gate)) {
         return null
     }
-    let { can, ...rest } = gate
-    return isestr(can) && Object.keys(rest).length === 0 ? Object.freeze({ can }) : null
+    let copy = { ...gate }
+    let keys = Object.keys(copy)
+    let isValid = keys.length === 1 && ((keys[0] === 'can' && isestr(copy.can)) || (keys[0] === 'check' && isfun(copy.check)))
+    return isValid ? Object.freeze(copy) : null
 }
 
 
@@ -74,7 +77,7 @@ function readRouteDefs(defs, { hasCan, server }) {
     //gate, 沒有宣告或寫錯者一次全部列出
     let bads = rows.filter((r) => r.gate === null)
     if (bads.length > 0) {
-        fail(`${bads.map((r) => `${r.at}.gate`).join(', ')}: must be 'public', 'login' or { can: a non-empty string } (${namesOf(bads)})`)
+        fail(`${bads.map((r) => `${r.at}.gate`).join(', ')}: must be 'public', 'login', { can: a non-empty string } or { check: a function } (${namesOf(bads)})`)
     }
     let cans = rows.filter((r) => r.gate.can !== undefined)
     if (cans.length > 0 && !hasCan) {

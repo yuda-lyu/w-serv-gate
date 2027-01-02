@@ -29,7 +29,7 @@ describe('api-routes', function() {
             let opt = { token: TOKEN, can: () => true }
             let good = [{ ...raw, gate: 'login' }, { ...raw, path: '/c', gate: { can: 'x' }, options: { pre: [ok] } }]
             let bad = [...good, { ...raw, path: '/d' }]
-            let message = 'route: invalid defs[2].gate: must be \'public\', \'login\' or { can: a non-empty string } (GET /d)'
+            let message = 'route: invalid defs[2].gate: must be \'public\', \'login\', { can: a non-empty string } or { check: a function } (GET /d)'
             let gate = genGate(opt, LIMITS)
             assert.equal(gate.check(good), undefined)
             assert.equal(gate.check([]), undefined)
@@ -68,10 +68,16 @@ describe('api-routes', function() {
         })
 
         it('a missing or wrong gate is refused and all of them are listed', async function() {
-            for (let gate of [undefined, null, 'Public', '', true, {}, { can: '' }, { can: 5 }, { can: 'a', or: 'b' }, ['login']]) {
+            let must = 'must be \'public\', \'login\', { can: a non-empty string } or { check: a function }'
+            let bads = [undefined, null, 'Public', '', true, {}, { can: '' }, { can: 5 }, { can: ok }, { can: 'a', or: 'b' }, ['login'], ok]
+            let badChecks = [
+                ...[undefined, null, true, 'verify', {}, [ok], Promise.resolve(ok)].map((check) => ({ check })),
+                { check: ok, can: 'a' }, { check: ok, can: undefined }, { check: ok, verify: ok }, { check: undefined, can: 'a' }, { Check: ok },
+            ]
+            for (let gate of [...bads, ...badChecks]) {
                 await expectRefused([{ ...raw, path: '/a', gate }, { ...raw, path: '/ok', gate: 'login' }, { ...raw, method: 'POST', path: '/b', vhost: 'X.y' }],
-                    'route: invalid defs[0].gate, defs[2].gate: must be \'public\', \'login\' or { can: a non-empty string } (GET /a, POST /b vhost X.y)')
-                await expectRefused({ ...raw, path: '/a', gate }, 'route: invalid defs[0].gate: must be \'public\', \'login\' or { can: a non-empty string } (GET /a)')
+                    `route: invalid defs[0].gate, defs[2].gate: ${must} (GET /a, POST /b vhost X.y)`)
+                await expectRefused({ ...raw, path: '/a', gate }, `route: invalid defs[0].gate: ${must} (GET /a)`)
             }
         })
 

@@ -11,6 +11,10 @@ import genGate from './_genGate.mjs'
  *
  * opt.token、opt.verify、opt.usePublic: true三者須恰給其一
  *
+ * 路由定義之gate鍵為下列之一, 其餘於註冊時拋錯:
+ * 'public'任何人可用; 'login'須通過opt.token或opt.verify; { can: 名稱 }另須通過opt.can;
+ * { check: 函數 }由該函數取代opt.token、opt.verify與opt.can(usePublic為true時亦執行): 引數與時限同opt.verify, 等候後恰為true才通過, 回傳{ reply: { status, body, headers } }者以其內容回覆(status為200或400至599, 預設401; body為純物件; headers只收retry-after與allow), 其餘值、拋錯、逾時為401
+ *
  * @param {Object} opt 輸入設定物件
  * @param {String} [opt.token] 輸入權杖字串, 1至4096個可見ASCII字元、無空白(空字串亦為無效), 請求所帶之權杖與其相符才通過; 無效時拋錯
  * @param {Function} [opt.verify] 輸入驗證函數({ token, method, path, req }) => Boolean或Promise, 等候後恰為true才通過; 此時本體尚未讀取; 無效時拋錯
@@ -20,7 +24,7 @@ import genGate from './_genGate.mjs'
  * @param {String} [opt.nameExternal='opt.external'] 輸入attach與啟動檢查之錯誤訊息所列external之選項名稱字串, 供包裝本套件者代入自己的選項名稱; 無效時用預設
  * @param {String} [opt.nameSelfGuarded='opt.selfGuarded'] 輸入attach與啟動檢查之錯誤訊息所列selfGuarded之選項名稱字串, 供包裝本套件者代入自己的選項名稱; 無效時用預設
  * @param {String} [opt.tokenHeader='authorization'] 輸入權杖標頭名稱字串, authorization只接受Bearer; 其他標頭取整個值, 只去除頭尾之空格與Tab, 其間可有空白與非ASCII字元; 同一標頭出現兩次以上者視為沒有權杖(HTTP/2之cookie可拆成數個標頭, 取接回之值); 無效時拋錯
- * @param {Integer} [opt.checkTimeoutMs=10000] 輸入opt.verify與opt.can各自之時限毫秒整數, 1至2147483647, 可為數字字串; 無效時用預設
+ * @param {Integer} [opt.checkTimeoutMs=10000] 輸入opt.verify、opt.can與路由宣告{ check }之函數各自之時限毫秒整數, 1至2147483647, 可為數字字串; 無效時用預設
  * @param {Array} [opt.allowedHosts] 輸入允許之Host陣列, 各項為主機名稱或IP(IPv6須加中括號, 可帶埠但不比對; 寫法依網址之規則正規化後才比對), 未給則不比對; 無效時拋錯
  * @param {Array|String} [opt.allowedOrigins] 輸入允許之來源, '*'或由'self'與來源(如'https://a.b:8080', 或自訂協定之'app://main')組成之陣列, Origin為null者不可列入, 含'self'者須一併給allowedHosts; 未給時自建伺服器拒絕帶Origin之請求、外部伺服器不檢查; 無效時拋錯
  * @param {Function} [opt.toReply] 輸入失敗本體之轉換函數({ kind, status, msg, can, data }) => 純物件, 須同步; 拋錯或回傳其他型別時改用內建形狀{ err, code, data }; 無效時用內建形狀

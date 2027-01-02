@@ -1,6 +1,7 @@
 import assert from 'assert/strict'
 import fs from 'fs'
 import http2 from 'http2'
+import net from 'net'
 import { fileURLToPath } from 'url'
 import { PassThrough, Readable } from 'stream'
 import v8 from 'v8'
@@ -1085,31 +1086,89 @@ describe('api-early', function() {
             await isServed(m)
         })
 
-        it('the rule is not applied to the routes whose streams belong to the handler', async function() {
-            let seen = []
-            let count = (from) => {
-                let to = new PassThrough()
-                from.pipe(to)
-                seen.push(to.listeners('error').length)
-                from.unpipe(to)
+        describe('a body that is damaged while it is being received', function() {
+            //規則R18: 接收本體之各串流由hapi處置錯誤, 本套件不另加監聽; 例外未被接住者, 測試程序之uncaughtException使該案失敗
+            let uploads = fileURLToPath(new URL('./_tmp/api-early/', import.meta.url)) //存檔之路由所用
+            before(() => fs.mkdirSync(uploads, { recursive: true }))
+            after(() => fs.rmSync(uploads, { recursive: true, force: true }))
+
+            //text, 壓縮後仍大於各緩衝之內容, 每列相異
+            let text = Array.from({ length: 30000 }, (v, i) => `${i * 7919 % 100003},`).join('')
+            let form = '--B\r\nContent-Disposition: form-data; name="f"; filename="f.txt"\r\nContent-Type: text/plain\r\n\r\n'
+            let kinds = {
+                'output data': [{}, 'text/plain', text],
+                'output file': [{ output: 'file', uploads }, 'text/plain', text],
+                'multipart, output data': [{ multipart: true }, 'multipart/form-data; boundary=B', form + text],
+                'multipart, output file': [{ multipart: { output: 'file' }, uploads }, 'multipart/form-data; boundary=B', form + text],
             }
-            let handler = (req) => {
-                count(req.raw.req)
-                return 'x'
+            let chunk = (buf) => Buffer.concat([Buffer.from(`${buf.length.toString(16)}\r\n`), buf, Buffer.from('\r\n')])
+            let bad = Buffer.concat([chunk(Buffer.alloc(40000, 0xff)), chunk(Buffer.alloc(0))]) //末為結束之分塊: hapi收完其餘本體才送出失敗回覆
+
+            //ends, 收到本體之前半後之處置, 回覆之狀態碼(沒有回覆者為''), 結果
+            let ends = {
+                'content that can not be inflated': [(sock) => sock.write(bad), '400', ['badRequest', 400]],
+                'a length of the chunk that is not legal': [(sock) => sock.write('zz\r\n'), '400', ['badRequest', 400]],
+                'the client leaves': [(sock) => sock.destroy(), '', ['aborted', 499]],
+                'more content after payload.timeout': [(sock) => sleep(200).then(() => sock.write(bad)), '408', ['bodyTimeout', 408]],
             }
-            let m = await kit.start({
-                defs: [
-                    { method: 'POST', path: '/a', gate: 'login', options: { payload: { output: 'stream' } }, handler },
-                    { method: '*', path: '/b', gate: 'login', handler },
-                    { method: 'GET', path: '/c', gate: 'login', handler },
-                ],
+
+            //send, 以分塊傳送前半, 伺服器讀到內容後執行act; 連線關閉後回傳狀態碼文字
+            let send = (port, headers, first, on, act) => new Promise((resolve) => {
+                let out = ''
+                let head = ['POST /a HTTP/1.1', 'Host: h.test', `Authorization: Bearer ${TOKEN}`, 'Transfer-Encoding: chunked', 'Connection: close', ...headers, '', '']
+                let sock = net.connect(port, '127.0.0.1', () => sock.write(Buffer.concat([Buffer.from(head.join('\r\n')), chunk(first)])))
+                sock.on('error', () => {})
+                sock.on('data', (d) => {
+                    out += d
+                })
+                sock.on('close', () => resolve(out.slice(9, 12)))
+                on.then(() => act(sock))
             })
-            count(new PassThrough())
-            await m.call('POST', '/a', { headers: { ...AUTH, ...JSON_TYPE }, body: '{}' })
-            for (let [method, path] of [['GET', '/b'], ['HEAD', '/b'], ['GET', '/c']]) {
-                await m.call(method, path, { headers: AUTH })
+
+            let handler = () => 'x'
+            let forms = {
+                ...Object.fromEntries(Object.entries(modes).map(([mode, attach]) => [mode, (options) => ({ attach, defs: [{ method: 'POST', path: '/a', gate: 'login', options, handler }] })])),
+                'selfGuarded': (options) => ({ attach: { selfGuarded: [{ method: 'POST', path: '/a' }] }, route: (server) => server.route({ method: 'POST', path: '/a', options, handler }) }),
             }
-            assert.deepEqual(seen, Array(5).fill(seen[0]))
+            for (let [mode, toCfg] of Object.entries(forms)) {
+                for (let [end, [act, status, [kind, code]]] of Object.entries(ends)) {
+                    it(`${mode}, ${end}: one reply, and the next request is served`, async function() {
+                        for (let [name, [payload, type, body]] of Object.entries(kinds)) {
+                            for (let isZip of [true, false]) {
+                                if (!isZip && end === 'content that can not be inflated') {
+                                    continue
+                                }
+                                if (name === 'output file' && end.includes('timeout')) { //hapi之payload.timeout對其無效
+                                    continue
+                                }
+                                let title = `${name}, gzip ${isZip}`
+                                let begin = genSignal()
+                                let { attach, defs = [], route = () => {} } = toCfg({ payload: { maxBytes: 1e7, timeout: end.includes('timeout') ? 100 : 5000, ...payload } })
+                                let m = await kit.start({
+                                    attach,
+                                    before: (server) => {
+                                        server.ext('onRequest', (q, h) => { //peek於hapi讀到(解壓後之)內容時觸發
+                                            q.events.once('peek', begin.fire)
+                                            return h.continue
+                                        })
+                                        route(server)
+                                    },
+                                    limits: { ...LIMITS, grace: 5000 },
+                                    opt: { funLog },
+                                    defs: [...defs, { method: 'POST', path: '/b', gate: 'login', handler }],
+                                })
+                                let buf = isZip ? zlib.gzipSync(Buffer.from(body)) : Buffer.from(body)
+                                let r = await send(m.port, [`Content-Type: ${type}`, ...(isZip ? ['Content-Encoding: gzip'] : [])], buf.subarray(0, buf.length / 2), begin.on, act)
+                                await until(() => m.results.length > 0, 'the result')
+                                await turns()
+                                let isOurs = mode !== 'selfGuarded' //其結果由註冊它的套件決定
+                                assert.deepEqual([r, m.results.map((v) => isOurs ? [v.kind, v.status] : v.status)], [status, [isOurs ? [kind, code] : code]], title)
+                                assert.equal((await m.call('POST', '/b', { headers: { ...AUTH, ...JSON_TYPE }, body: '{}' })).status, 200, title)
+                            }
+                        }
+                    })
+                }
+            }
         })
     })
 

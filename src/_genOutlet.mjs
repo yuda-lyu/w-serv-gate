@@ -23,13 +23,15 @@ import toSafeError from './_toSafeError.mjs'
 function genOutlet({ stateOf, report, reply, fails }) {
 
     //deny, 關卡自己決定之失敗: 記錄後回覆; 回覆已先行交出者(使用端先註冊之非同步onPreAuth進行中), 此失敗不採用, 亦不記錄
-    let deny = (req, h, kind, { reasonCode, err, byServer = false, can }) => {
+    //own為路由之檢查函數所給之回覆{ status, text, headers }, 取代固定之狀態碼與本體
+    let deny = (req, h, kind, { reasonCode, err, byServer = false, can, reply: own = {} }) => {
         if (isLate(req)) {
             return h.response('').takeover()
         }
-        let fail = { kind, ...failKinds[kind], can }
+        let { headers, ...rest } = own
+        let fail = { kind, ...failKinds[kind], can, ...rest }
         report(req, { ...fail, reasonCode, err, byServer })
-        return reply(req, h, fail)
+        return reply(req, h, fail, headers)
     }
 
     //isTimeUp, 503是否為options.timeout.server到期所得; 計時器可能較時鐘早數毫秒觸發; 請求已結束者以結束之時刻計, 不受其後之onPostResponse影響

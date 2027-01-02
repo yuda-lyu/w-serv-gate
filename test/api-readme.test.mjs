@@ -13,7 +13,7 @@ let fdTest = path.dirname(fileURLToPath(import.meta.url))
 let fdTmp = path.join(fdTest, '_tmp', 'api-readme')
 let md = fs.readFileSync(path.join(fdTest, '..', 'README.md'), 'utf8').replaceAll('\r\n', '\n')
 let urlEntry = pathToFileURL(path.join(fdTest, '..', 'src', 'createServGate.mjs')).href
-let KEYS = ['MY_TOKEN', 'ANN_TOKEN', 'BOB_TOKEN', 'MY_DIR']
+let KEYS = ['MY_TOKEN', 'ANN_TOKEN', 'BOB_TOKEN', 'SYNC_TOKEN', 'MY_DIR']
 
 
 //blocks, README內以//example: 名稱起首之js區塊
@@ -23,7 +23,7 @@ let blocks = new Map([...md.matchAll(/```js\n(\/\/example: (\w+)\n[\s\S]*?)```/g
 //load, 取出範例寫為模組後匯入; 每次用新檔名, 避免取到模組快取
 let count = 0
 let load = async (name, tail = '') => {
-    let code = blocks.get(name).replace('from \'w-serv-gate\'', `from '${urlEntry}'`).replace('port: 8080', 'port: 0')
+    let code = blocks.get(name).replace('from \'w-serv-gate\'', `from '${urlEntry}'`).replaceAll('from \'w-serv-gate/src/', `from '${new URL('.', urlEntry).href}`).replace('port: 8080', 'port: 0')
     let fp = path.join(fdTmp, `${name}-${count++}.mjs`)
     fs.writeFileSync(fp, code + tail)
     return import(pathToFileURL(fp).href)
@@ -68,13 +68,17 @@ describe('api-readme', function() {
         return { ...m, call: async (method, url, token, opt = {}) => brief(await call(m.server.info.port, method, url, { ...opt, headers: { ...bearer(token), ...opt.headers } })) }
     }
 
+    //says, 該句須恰出現一次; 改寫該句者, 須一併核對同一案所實跑之狀態碼
+    let says = (text) => assert.equal(md.split(text).length, 2, text)
+
     let loadCheckRoutes = async () => (await load('d6', '\nimport assert from \'assert\'\nimport http from \'http\'\nexport { checkRoutes }\n')).checkRoutes
 
     it('has exactly these examples, and every import is replaced', function() {
-        assert.deepEqual([...blocks.keys()], ['ex1', 'ex2', 'ex3', 'ex4', 'd6'])
-        for (let name of ['ex1', 'ex2', 'ex3', 'ex4']) {
-            assert.equal(blocks.get(name).split('from \'w-serv-gate\'').length, 2)
-            assert.equal(blocks.get(name).split('port: 8080').length, 2)
+        assert.deepEqual([...blocks.keys()], ['ex1', 'ex2', 'ex3', 'ex5', 'ex6', 'ex4', 'd6'])
+        for (let name of ['ex1', 'ex2', 'ex3', 'ex4', 'ex5', 'ex6']) {
+            let code = blocks.get(name)
+            assert.deepEqual([code.split('from \'w-serv-gate\'').length, code.split('from \'w-serv-gate/src/').length], name === 'ex6' ? [1, 3] : [2, 1])
+            assert.equal(code.split('port: 8080').length, 2)
         }
     })
 
@@ -162,6 +166,69 @@ describe('api-readme', function() {
             }
             m.gate.route({ method: 'POST', path: '/no', gate: 'login', options: { validate: { payload } }, handler: () => 'x' })
             assert.equal(await post('/no', '{"text":1}'), '400 {"err":"bad request","code":"badRequest"}')
+        })
+
+    })
+
+    describe('ex5: a route with a check of its own', function() {
+
+        beforeEach(function() {
+            process.env.MY_TOKEN = 'abc'
+            process.env.SYNC_TOKEN = 's1'
+        })
+
+        it('replies what README says', async function() {
+            let m = await run('ex5', 'server, gate')
+            let refused = '200 {"state":"error","msg":"invalid token"}'
+            let post = (url, token) => m.call('POST', url, token, { headers: JSON_TYPE, body: '"b"' })
+            assert.equal(await post('/sync?token=s1'), '200 {"state":"success","msg":"b"}')
+            assert.deepEqual([await post('/sync'), await post('/sync?token='), await post('/sync?token=s2', 'abc'), await post('/sync?token=s1&token=s1')], Array(4).fill(refused))
+            assert.deepEqual([await m.call('GET', '/me', 'abc'), await m.call('GET', '/me?token=s1')], ['200 {"id":"me"}', '401 {"err":"unauthorized","code":"unauthorized"}'])
+            delete process.env.SYNC_TOKEN
+            assert.deepEqual([await post('/sync'), await post('/sync?token='), await post('/sync?token=undefined')], Array(3).fill(refused))
+        })
+
+        it('what the table of { reply } says is what is accepted', async function() {
+            says('| `status` | 200,或 400 至 599 之整數 | `401` |')
+            says('| `headers` | 物件,只收 `retry-after` 與 `allow`,值為 1 至 128 個可見 ASCII 字元或空格 | `{}` |')
+            let ask = async (reply) => {
+                let r = await kit.one(() => 'x', { opt: { funLog: () => {} }, gate: { check: () => ({ reply }) } })
+                return [r.status, r.body, r.headers.allow]
+            }
+            let no = [401, '{"err":"unauthorized","code":"unauthorized"}', undefined]
+            assert.deepEqual(await ask({ body: { a: 1 } }), [401, '{"a":1}', undefined])
+            for (let [status, isGood] of [[199, false], [200, true], [201, false], [399, false], [400, true], [599, true], [600, false]]) {
+                assert.deepEqual(await ask({ status, body: {} }), isGood ? [status, '{}', undefined] : no, String(status))
+            }
+            for (let [allow, isGood] of [['', false], ['G', true], ['G '.repeat(63) + 'GE', true], ['G'.repeat(129), false], ['\u4e2d', false]]) {
+                assert.deepEqual(await ask({ body: {}, headers: { allow } }), isGood ? [401, '{}', allow] : no, allow)
+            }
+        })
+
+        it('d6: a route whose check replies another status than 401 makes it fail, the others pass', async function() {
+            let checkRoutes = await loadCheckRoutes()
+            for (let [value, isGood] of [[false, true], [{ reply: { status: 200, body: {} } }, false]]) {
+                let check = () => value
+                let m = await kit.start({ defs: { method: 'POST', path: '/a', gate: { check }, handler: () => 'x' } })
+                let r = checkRoutes({ gate: m.gate, uri: m.server.info.uri, expected: { 'POST /a': { check } } })
+                await (isGood ? r : assert.rejects(r, { code: 'ERR_ASSERTION', actual: 200, expected: 401 }))
+            }
+        })
+
+    })
+
+    describe('ex6: a server without a gate', function() {
+
+        it('replies what README says', async function() {
+            process.env.MY_DIR = path.join(fdTmp, 'ex6')
+            fs.mkdirSync(process.env.MY_DIR, { recursive: true })
+            let m = await run('ex6', 'server')
+            let port = m.server.info.port
+            assert.equal((await call(port, 'GET', '/file')).status, 'ECONNRESET')
+            let r = await rawCall(port, ['POST /none HTTP/1.1', 'Host: h.test', 'Connection: keep-alive', 'Content-Length: 52428800'], 'abc')
+            assert.deepEqual([r.status, r.headers.connection], [404, 'close'])
+            fs.writeFileSync(path.join(process.env.MY_DIR, 'data.bin'), 'abc')
+            assert.equal(await m.call('GET', '/file'), '200 abc')
         })
 
     })
@@ -256,8 +323,6 @@ describe('api-readme', function() {
     })
 
     describe('what the tables say about the special cases is what the service replies', function() {
-        //says, 該句須恰出現一次; 改寫該句者, 須一併核對同一案所實跑之狀態碼
-        let says = (text) => assert.equal(md.split(text).length, 2, text)
         let F400 = fail(400, 'bad request', 'badRequest')
         let F415 = fail(415, 'unsupported media type', 'badMediaType')
         let ok = () => 'reached'

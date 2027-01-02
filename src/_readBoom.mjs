@@ -1,9 +1,4 @@
-//KEEP, 例外所帶之標頭只保留這些(其餘可能帶出內部資訊); 小寫
-let KEEP = ['retry-after', 'allow']
-
-
-//REG_VALUE, 保留之標頭值須為可見ASCII與空白, 至多128字元
-let REG_VALUE = /^[\x20-\x7e]{1,128}$/
+import pickHeaders from './_pickHeaders.mjs'
 
 
 //causeOf, 例外所包之原始錯誤, 沒有者為例外自己
@@ -30,13 +25,9 @@ function readBoom(err) {
     let cause = causeOf(err)
     try {
         let { output: { statusCode, headers } } = err
-        let kept = Object.keys(headers)
-            .filter((k) => KEEP.includes(k.toLowerCase())) //標頭名稱不分大小寫, 如Boom.methodNotAllowed所給者為Allow
-            .map((k) => [k.toLowerCase(), String(headers[k])])
-            .filter(([, v]) => REG_VALUE.test(v))
         return {
             status: Number.isInteger(statusCode) ? statusCode : 500,
-            headers: Object.fromEntries(kept),
+            headers: pickHeaders(headers),
             cause,
         }
     }

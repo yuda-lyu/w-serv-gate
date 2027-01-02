@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>genExtMiss.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#askCheck">askCheck</a></li><li><a href="global.html#bodyLimits">bodyLimits</a></li><li><a href="global.html#buildRoute">buildRoute</a></li><li><a href="global.html#countHeader">countHeader</a></li><li><a href="global.html#createServGate">createServGate</a></li><li><a href="global.html#failKinds">failKinds</a></li><li><a href="global.html#failOfStatus">failOfStatus</a></li><li><a href="global.html#genBodyTimer">genBodyTimer</a></li><li><a href="global.html#genExtMiss">genExtMiss</a></li><li><a href="global.html#genFailMaker">genFailMaker</a></li><li><a href="global.html#genGate">genGate</a></li><li><a href="global.html#genGuard">genGuard</a></li><li><a href="global.html#genOutlet">genOutlet</a></li><li><a href="global.html#genReply">genReply</a></li><li><a href="global.html#genReport">genReport</a></li><li><a href="global.html#genStateOf">genStateOf</a></li><li><a href="global.html#guardInputFun">guardInputFun</a></li><li><a href="global.html#guardRouteFun">guardRouteFun</a></li><li><a href="global.html#hasOuterExt">hasOuterExt</a></li><li><a href="global.html#hasUnknownKey">hasUnknownKey</a></li><li><a href="global.html#holdStream">holdStream</a></li><li><a href="global.html#isAppOrigin">isAppOrigin</a></li><li><a href="global.html#isBadPreflight">isBadPreflight</a></li><li><a href="global.html#isHostRefused">isHostRefused</a></li><li><a href="global.html#isKind">isKind</a></li><li><a href="global.html#isNoPath">isNoPath</a></li><li><a href="global.html#isOrigin">isOrigin</a></li><li><a href="global.html#isOtherTarget">isOtherTarget</a></li><li><a href="global.html#isOver">isOver</a></li><li><a href="global.html#isSpecial">isSpecial</a></li><li><a href="global.html#judgeSource">judgeSource</a></li><li><a href="global.html#judgeStreamBody">judgeStreamBody</a></li><li><a href="global.html#keepClose">keepClose</a></li><li><a href="global.html#keepReply">keepReply</a></li><li><a href="global.html#nameRoute">nameRoute</a></li><li><a href="global.html#normHost">normHost</a></li><li><a href="global.html#parseHost">parseHost</a></li><li><a href="global.html#pickHeaders">pickHeaders</a></li><li><a href="global.html#readAttachArgs">readAttachArgs</a></li><li><a href="global.html#readBoom">readBoom</a></li><li><a href="global.html#readCheckReply">readCheckReply</a></li><li><a href="global.html#readGateOpt">readGateOpt</a></li><li><a href="global.html#readRouteDefs">readRouteDefs</a></li><li><a href="global.html#readToken">readToken</a></li><li><a href="global.html#textVhost">textVhost</a></li><li><a href="global.html#toHapiError">toHapiError</a></li><li><a href="global.html#toJsonText">toJsonText</a></li><li><a href="global.html#toSafeError">toSafeError</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">genExtMiss.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import getOptReader from 'wsemi/src/getOptReader.mjs'
+import isbol from 'wsemi/src/isbol.mjs'
+import isfun from 'wsemi/src/isfun.mjs'
+import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import hasUnknownKey from './_hasUnknownKey.mjs'
+import isSpecial from './_isSpecial.mjs'
+import isNoPath from './isNoPath.mjs'
+
+
+//KEYS, 可用之鍵
+let KEYS = ['onlyBody']
+
+
+//isServer, 是否為hapi伺服器: 以本函數所需之公開成員判定
+let isServer = (v) => {
+    try {
+        return isfun(v.match) &amp;&amp; isfun(v.ext)
+    }
+    catch (err) {
+        return false
+    }
+}
+
+
+//hasBody, 請求是否宣告帶有本體; hapi亦依此兩個標頭決定是否先收下本體才回覆
+let hasBody = ({ headers }) => {
+    return 'transfer-encoding' in headers || /[1-9]/.test(headers['content-length'])
+}
+
+
+//isUnreadable, hapi是否無法解析該網址(此時path為其原文): 放行即由hapi立即回覆, 不收本體
+//可解析者之路徑以/起首且不含?與#, 先以此判定: 讀取req.url會使hapi另行解析一次
+let isUnreadable = (req) => {
+    return !/^\/[^?#]*$/.test(req.path) &amp;&amp; req.url === null
+}
+
+
+/**
+ * 產生hapi之onRequest擴充函數: 未命中任何路由之請求, 於收取本體之前即回覆
+ *
+ * hapi對未命中者先收下並丟棄整個本體才回404, 而此類請求不經任何路由之驗證與大小限制. 掛上本函數後, 回覆之狀態碼、本體與標頭(含CORS)同hapi自己對該請求之回覆, 而本體未收完者於回覆後關閉連線:
+ * 未命中者404; 路徑含無法解碼之跳脫碼者, 與請求目標不含路徑者(見isNoPath)400
+ *
+ * CORS預檢(OPTIONS)不帶本體, 照常由hapi回覆; OPTIONS帶本體而沒有自己之路由者視為未命中. 有自己之OPTIONS路由者屬命中, 照常執行
+ *
+ * 何時掛上由宿主決定: 擴充依註冊次序執行, 先於本函數註冊之onRequest(如改寫網址者)先執行, 其後者只在放行時執行. 掛上之後才註冊之路由照常可命中
+ *
+ * 回覆為一般回覆而不是例外, 故宿主於onPreResponse改寫hapi之404例外者看不到; 須保留該改寫者給opt.onlyBody為true, 不帶本體者即照舊由hapi回覆
+ *
+ * createServGate不會自動掛上本函數: 其自建模式對未命中者另有來源檢查與回覆形狀, 外部模式不管別人之路由
+ *
+ * Unit Test: {@link https://github.com/yuda-lyu/w-serv-gate/blob/master/test/api-extMiss.test.mjs Github}
+ * @param {Object} server 輸入hapi伺服器物件, 無效時拋錯
+ * @param {Object} [opt={}] 輸入設定物件, 預設{}, 有表列以外之鍵時拋錯
+ * @param {Boolean} [opt.onlyBody=false] 輸入是否只處置帶本體之請求布林值, 為true時不帶本體者一律放行(含請求目標不含路徑者), 無效時拋錯, 預設false
+ * @returns {Function} 回傳hapi之onRequest擴充函數(req, h) => hapi之回覆或h.continue
+ * @example
+ *
+ * import Hapi from '@hapi/hapi'
+ * import genExtMiss from 'w-serv-gate/src/genExtMiss.mjs'
+ *
+ * let server = Hapi.server({ port: 8080, host: '127.0.0.1' })
+ * server.route({ method: 'POST', path: '/upload', handler: () => 'ok' })
+ *
+ * server.ext('onRequest', genExtMiss(server))
+ *
+ * await server.start()
+ * //POST /none 帶大本體: 不收本體即回 404 並關閉連線
+ *
+ */
+function genExtMiss(server, opt) {
+    let fail = (msg) => {
+        throw new Error(`genExtMiss: invalid ${msg}`)
+    }
+
+    //check
+    if (!isServer(server)) {
+        fail('server: must be a hapi server')
+    }
+    if (isPlainObj(opt) &amp;&amp; hasUnknownKey(opt, KEYS)) {
+        fail(`opt: must only have keys ${KEYS.join(', ')}`)
+    }
+    let onlyBody = false
+    try {
+        onlyBody = getOptReader('w-serv-gate', opt).strict('onlyBody', false, isbol, 'a boolean')
+    }
+    catch (err) {
+        throw new Error(`genExtMiss: ${err.message}`)
+    }
+
+    //refuse, 形狀同hapi自己之失敗回覆
+    let refuse = (h, code, error) => {
+        return h.response({ statusCode: code, error, message: error }).code(code).takeover()
+    }
+
+    return (req, h) => {
+        if (onlyBody &amp;&amp; !hasBody(req)) {
+            return h.continue
+        }
+        if (isNoPath(req)) {
+            return refuse(h, 400, 'Bad Request')
+        }
+        if (isUnreadable(req)) {
+            return h.continue
+        }
+
+        //route, 沒有主機名稱之網址(如x:a/b)其路徑不以/起首, hapi自第一個/起比對; 路徑含無法解碼之跳脫碼者拋錯
+        let route = null
+        try {
+            route = server.match(req.method, req.path.slice(req.path.indexOf('/')), req.info.hostname)
+        }
+        catch (err) {
+            return refuse(h, 400, 'Bad Request')
+        }
+
+        //hapi內建之預檢路由對全部OPTIONS皆命中: 預檢不帶本體, 帶本體者視為未命中
+        if (route === null || (isSpecial({ route }) &amp;&amp; hasBody(req))) {
+            return refuse(h, 404, 'Not Found')
+        }
+        return h.continue
+    }
+}
+
+
+export default genExtMiss
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Jan 02 2027 23:32:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

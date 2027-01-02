@@ -15,17 +15,21 @@ A gate for hapi servers: every route declares who can use it, requests are check
 - 適用:自己建立 hapi 伺服器並提供 API,要求每條路由都寫明誰能使用,漏寫者不能啟動
 - 適用:套件把路由掛到使用端給的 hapi 伺服器,只管自己的路由
 - 適用:未通過驗證之請求不讀本體,且失敗回覆不可帶出例外文字
+- 適用:不掛關卡之 hapi 伺服器,只要處置未命中任何路由之請求,或處理函數所回傳之串流出錯(見〈沒有掛關卡之伺服器〉)
 - 不適用:建立帳號、發權杖、存工作階段;驗證由 `opt.verify` 決定
 - 不適用:輸入內容之檢測(用路由之 `options.validate`)、限流、排隊
 - 不適用:WebSocket 與直接掛在 `server.listener` 上之監聽器,它們不經過 hapi 之請求流程
 - 不適用:包含前後端通訊與資料同步之完整服務,請用 `w-serv-hapi`
 
 ## API 一覽
-<!-- wpt:api:start files=createServGate.mjs -->
+<!-- wpt:api:start files=createServGate.mjs,genExtMiss.mjs,isNoPath.mjs,holdStream.mjs -->
 
 | 名稱 | 參數 | 說明 |
 | --- | --- | --- |
 | createServGate | opt, [opt.token], [opt.verify], [opt.can], [opt.usePublic], [opt.nameVerify], [opt.nameExternal], [opt.nameSelfGuarded], [opt.tokenHeader], [opt.checkTimeoutMs], [opt.allowedHosts], [opt.allowedOrigins], [opt.toReply], [opt.tag], [opt.funLog], [opt.logDetail] | 建立hapi伺服器之關卡: 每條路由寫明誰能使用, 請求先過關卡才讀本體、才執行處理函數, 失敗一律由同一個出口回覆 |
+| genExtMiss | server, [opt], [opt.onlyBody] | 產生hapi之onRequest擴充函數: 未命中任何路由之請求, 於收取本體之前即回覆 |
+| isNoPath | req | 判斷hapi請求之目標是否不含路徑 |
+| holdStream | res | 使處理函數所回傳之串流出錯時, 服務照常且該請求得以結束 |
 
 <!-- wpt:api:end -->
 
@@ -34,7 +38,9 @@ A gate for hapi servers: every route declares who can use it, requests are check
 npm i w-serv-gate @hapi/hapi
 ```
 
-`@hapi/hapi` 由使用端安裝並建立伺服器,本套件不匯入它.以 `@hapi/hapi` 21 測試.
+`@hapi/hapi` 由使用端安裝並建立伺服器,本套件不匯入它.須為 21.4.15 以上之 21 版:接收本體(含解壓、multipart 與存檔)之途中出錯者,由 hapi 該版起所帶之 `@hapi/subtext` 處置.
+
+`createServGate` 以套件名稱匯入;其餘三個函數以檔案匯入,如 `import genExtMiss from 'w-serv-gate/src/genExtMiss.mjs'`.
 
 ## 用法
 
@@ -248,7 +254,7 @@ await server.start()
 | `nameVerify` | 非空字串;不驗證時之提示所列選項名稱 | `'opt.token or opt.verify'` | 一般 |
 | `nameExternal`、`nameSelfGuarded` | 非空字串;`gate.attach` 與啟動檢查之錯誤訊息所列選項名稱,供包裝本套件者代入自己之選項名稱 | `'opt.external'`、`'opt.selfGuarded'` | 一般 |
 | `tokenHeader` | 權杖所在之 HTTP 標頭名稱 | `'authorization'` | 嚴格 |
-| `checkTimeoutMs` | `verify` 與 `can` 各自之時限,整數 1 至 2147483647 毫秒 | `10000` | 一般 |
+| `checkTimeoutMs` | `verify`、`can` 與路由自己之檢查函數(見〈由路由自己檢查〉)各自之時限,整數 1 至 2147483647 毫秒 | `10000` | 一般 |
 | `allowedHosts` | 非空陣列,各項為主機名稱或 IP(可帶埠,埠不比對;IPv6 須加中括號,如 `[::1]`) | 未給(不比對) | 嚴格 |
 | `allowedOrigins` | `'*'`,或由 `'self'` 與來源(如 `https://a.b:8080`,或自訂協定之 `app://main`)組成之陣列 | 見〈來源〉 | 嚴格 |
 | `toReply` | 函數,改寫失敗回覆之本體,見〈失敗回覆之形狀〉 | 內建形狀 | 一般 |
@@ -296,6 +302,7 @@ await server.start()
 | `'public'` | 任何人(仍查 Host 與 Origin) |
 | `'login'` | `opt.token` 相符或 `opt.verify` 為 `true` 者 |
 | `{ can: '名稱' }` | 同 `'login'`,且 `opt.can` 為 `true` 者 |
+| `{ check: 函數 }` | 該函數為 `true` 者,見〈由路由自己檢查〉 |
 
 - 整批先檢查完才註冊,任一條不合就一條都不註冊.沒寫或寫錯 `gate` 者一次全部列出.由 hapi 自己拒絕者(如路徑重複、未知之 hapi 設定)不在此檢查內:同批中排在前面者已經註冊,且仍受關卡保護.
 - 頂層只收 `method`、`path`、`vhost`、`handler`、`options`、`gate`;把這種定義直接交給 `server.route` 會拋錯,不會變成一條沒有檢查之路由.
@@ -304,6 +311,50 @@ await server.start()
 - `server.rules` 與物件形式處理函數之 `defaults` 不可給 `ext`:`gate.route` 拋錯並列出路由,已註冊之該路由一律回 403 `undeclared`.改寫在路由之 `options.ext` 或 `server.ext`.兩者所給之 `pre`、`failAction` 與 `ext` 之 `onPreAuth`、`onPreResponse`、`onPostResponse` 由關卡之設定取代而不執行,也不拋錯;伺服器之 `routes.ext` 已設同一擴充點者,所給之該擴充點亦同.
 - 其餘照常可用:`validate`、`payload`、`timeout`、`pre`、`bind`、`app`、`tags`、`response.schema`、`ext.onPreHandler`、`ext.onPostHandler`,以及 `handler: { directory }` 等物件形式.伺服器之 `routes.ext` 可設 `onCredentials`、`onPostAuth`、`onPreHandler`、`onPostHandler`,於關卡之路由與寫在 `options.ext` 者相同.
 - 伺服器啟動後仍可呼叫 `gate.route`.
+
+### 由路由自己檢查
+
+身分不由 `opt.token`、`opt.verify` 判斷之路由(如由另一台伺服器呼叫、權杖在網址參數者),宣告 `{ check: 函數 }`,於收取本體之前先驗:
+
+```js
+//example: ex5
+import Hapi from '@hapi/hapi'
+import createServGate from 'w-serv-gate'
+
+let gate = createServGate({ token: process.env.MY_TOKEN })
+let server = Hapi.server({ port: 8080, host: '127.0.0.1' })
+gate.attach(server)
+
+//此介面之呼叫端以本體之state判斷成敗, 故以200回覆
+let refused = { reply: { status: 200, body: { state: 'error', msg: 'invalid token' } } }
+let checkSync = ({ req }) => {
+    let { token } = req.query
+    let isSame = typeof token === 'string' && token !== '' && token === process.env.SYNC_TOKEN
+    return isSame ? true : refused
+}
+
+gate.route([
+    { method: 'GET', path: '/me', gate: 'login', handler: () => ({ id: 'me' }) },
+    { method: 'POST', path: '/sync', gate: { check: checkSync }, handler: (req) => ({ state: 'success', msg: req.payload }) },
+])
+
+await server.start()
+```
+
+- 函數之引數同 `opt.verify`:`{ token, method, path, req }`,可回傳 Promise,受 `checkTimeoutMs` 限制.此時 `req.payload` 尚未讀取.
+- 取代 `opt.token`、`opt.verify` 與 `opt.can`,三者皆不呼叫;`usePublic: true` 時照常執行.Host 與 Origin 仍由關卡先查.
+- 結果等候後恰為 `true` 才通過;為 `{ reply }` 者以其內容回覆;`false`、其他值、拋錯、reject、逾時一律為內建之 401.不通過者不讀本體,處理函數不執行.
+- 宣告物件只可有 `check` 一個鍵且須為函數,否則註冊時拋錯:不可與 `can` 並用.
+- `reply` 為 `{ status, body, headers }`,不可有其他鍵,任一項不合即以內建之 401 回覆,`reasonCode` 為 `checkBadValue`:
+
+| 鍵 | 內容 | 預設 |
+|---|---|---|
+| `status` | 200,或 400 至 599 之整數 | `401` |
+| `body` | 純物件,以 JSON 送出,不經 `toReply` | 必須 |
+| `headers` | 物件,只收 `retry-after` 與 `allow`,值為 1 至 128 個可見 ASCII 字元或空格 | `{}` |
+
+- `body` 會送給沒有通過檢查之請求端,只能放固定文字與可公開之資料.
+- 不論 `status` 為何,`resultOf` 與紀錄之 `kind` 皆為 `unauthorized`.以 200 回覆不通過者,成敗須看 `kind`.
 
 ## 兩種掛載模式
 
@@ -341,12 +392,77 @@ attach: invalid routes: must be registered with gate.route or listed in opt.self
 
 伺服器設有 `auth.default` 者(多見於外部伺服器),也會套用到關卡之路由:通過關卡之請求仍須再通過該驗證.不要套用者,於該路由寫 `options: { auth: false }`.
 
+外部模式不處置未命中任何路由之請求;該伺服器要處置者,由其宿主掛上 `genExtMiss`(見下節).
+
+## 沒有掛關卡之伺服器
+
+下列三個函數可單獨使用,不需要 `createServGate`:
+
+```js
+//example: ex6
+import fs from 'node:fs'
+import path from 'node:path'
+import Hapi from '@hapi/hapi'
+import genExtMiss from 'w-serv-gate/src/genExtMiss.mjs'
+import holdStream from 'w-serv-gate/src/holdStream.mjs'
+
+let server = Hapi.server({ port: 8080, host: '127.0.0.1' })
+server.route({
+    method: 'GET',
+    path: '/file',
+    handler: () => {
+        let r = fs.createReadStream(path.join(process.env.MY_DIR, 'data.bin'))
+        holdStream(r)
+        return r
+    },
+})
+server.ext('onRequest', genExtMiss(server))
+await server.start()
+```
+
+### genExtMiss:未命中路由之請求
+
+```txt
+genExtMiss(server, { onlyBody = false }) => (req, h) => 回覆或 h.continue
+```
+
+hapi 對未命中任何路由之請求,先收下並丟棄整個本體才回 404.把 `genExtMiss(server)` 掛於 `onRequest` 後,於收取本體之前即回覆,本體未收完之 HTTP/1.1 連線隨之關閉.
+
+| 請求 | 預設 | `onlyBody: true` |
+|---|---|---|
+| 命中路由者 | 放行 | 放行 |
+| 未命中(含方法不合、`vhost` 不合) | 404 | 帶本體者 404,其餘放行由 hapi 回覆 |
+| 帶參數之路由,其路徑無法解碼 | 400 | 帶本體者 400,其餘放行由 hapi 回覆 |
+| 請求目標不含路徑(見 `isNoPath`) | 400 | 帶本體者 400,其餘放行,hapi 可能不回覆 |
+| CORS 預檢(`OPTIONS` 不帶本體) | 放行 | 放行 |
+| `OPTIONS` 帶本體而沒有自己之路由 | 404 | 404 |
+
+- 「帶本體」指有 `transfer-encoding`,或 `content-length` 大於 0.HTTP/2 之請求未宣告 `content-length` 者視為不帶本體.
+- 回覆之狀態碼、本體與標頭同 hapi 自己對該請求之回覆,但不是例外:宿主於 `onPreResponse` 改寫 hapi 之 404 例外者看不到它.須保留該改寫者用 `onlyBody: true`.
+- 擴充依註冊次序執行:先於它註冊之 `onRequest`(如改寫網址)先執行,其後者只在放行時執行.
+- 何時掛上由宿主決定;掛上或啟動之後才註冊之路由照常可命中.
+- `createServGate` 不會自動掛上它:自建模式已由關卡處置未知路徑,不必再掛;外部模式不管別人之路由.
+- `server` 不是 hapi 伺服器、`onlyBody` 不是布林或有其他鍵者拋錯.
+
+### isNoPath:請求目標是否不含路徑
+
+`isNoPath(req)` 回傳布林值,供自行寫 `onRequest` 者使用.自訂協定之網址只有主機名稱(如 `x://主機`)與沒有主機名稱之網址(如 `mailto:a`)為 `true`:它們不屬任何路由,hapi 可能不回覆,須自行回 400.`http`、`https` 之網址,以及網址無法解析者(由 hapi 回 400)為 `false`.
+
+### holdStream:處理函數所回傳之串流
+
+`holdStream(res)` 於取得處理函數之結果時即呼叫,之後照常把該結果交給 hapi.`res` 為串流或 `h.response(串流)`;其他任何值不處置.回傳是否為串流之布林值,不拋錯.
+
+- 呼叫後該串流出錯時服務照常.於 hapi 開始送出之前即出錯者中斷連線,沒有例外而關閉者結束回覆,皆不會懸置.
+- 出錯而沒有其他監聽者時銷毀該串流.使用端自己掛於該串流之 `error` 監聽,於送出之前出錯者會收到兩次.
+- 只處置所給之串流本身:以 `原串流.pipe(轉換串流)` 回傳轉換串流者,改以 `node:stream` 之 `pipeline` 相接.
+- 由 `gate.route` 註冊之路由不必呼叫:關卡已處置,且於送出之前出錯者回 500 `badResponse`.
+
 ## 其餘成員
 
 | 成員 | 簽章 | 說明 |
 |---|---|---|
 | `check` | `(定義或其陣列) => {}` | 只檢查路由定義而不註冊,檢查與訊息和 `gate.route` 相同,`attach` 之前亦可呼叫(此時不檢查伺服器之設定).不在內者:由 hapi 自己拒絕者;`server.rules` 與處理函數之 `defaults` 所給之 `ext`,只有 `gate.route` 於註冊時查得出 |
-| `table` | `() => [{ method, path, vhost, gate }]` | 伺服器上實際註冊之全部路由.`gate` 為 `'public'`、`'login'`、`{ can }`、`'selfGuarded'` 或 `null`(沒有宣告) |
+| `table` | `() => [{ method, path, vhost, gate }]` | 伺服器上實際註冊之全部路由.`gate` 為 `'public'`、`'login'`、`{ can }`、`{ check }`、`'selfGuarded'` 或 `null`(沒有宣告) |
 | `tokenOf` | `(req) => String` | 請求所帶之權杖,沒有為 `''`.公開路由上亦可用,但該值未經驗證 |
 | `resultOf` | `(req) => { gate, kind, status }` | 本請求之結果,供 `server.events.on('response')` 之紀錄器用.成敗看 `status`(0 表示沒有回覆,或由使用端自行以 `raw.res` 回覆);`kind` 為 `''` 只表示關卡沒有記到失敗:`selfGuarded` 之路由、別人之路由、處理函數自己回之 4xx 與 5xx 亦為 `''`.路由比對前就被拒者(自建伺服器之 Host 或 Origin 不合,請求目標不含路徑)與未知路徑,`gate` 為 `null`.回覆已開始送出後才失敗者,`status` 可能與送出者不同,以 `kind` 為準 |
 | `genFail` | `(kind, status, msg, { data, cause }) => Error` | 建立可對外之失敗,由處理函數、`pre` 或 `failAction` 拋出 |
@@ -394,6 +510,8 @@ await server.start()
 |---|---|---|---|---|---|
 | 沒帶權杖、權杖不符、`verify` 回 `false` | `unauthorized` | 401 | `unauthorized` | 否 | 有 `funLog` |
 | `verify` 拋錯、reject、逾時、回傳其他值 | `unauthorized` | 401 | `unauthorized` | 否 | 一律 |
+| 路由自己之 `check` 回 `false`;回 `{ reply }` | `unauthorized` | 401;`reply` 所給 | `unauthorized`;`reply` 所給之本體 | 否 | 有 `funLog` |
+| 路由自己之 `check` 拋錯、reject、逾時、回傳其他值 | `unauthorized` | 401 | `unauthorized` | 否 | 一律 |
 | `can` 回 `false` | `forbidden` | 403 | `forbidden` | 否 | 有 `funLog` |
 | `can` 拋錯、reject、逾時、回傳其他值 | `forbidden` | 403 | `forbidden` | 否 | 一律 |
 | Host 不在清單、重複、格式不合 | `badHost` | 403 | `forbidden host` | 否 | 有 `funLog` |
@@ -466,7 +584,7 @@ toReply({ kind, status, msg, can, data }) => 純物件
 - 沒有 `funLog` 時,只把屬於伺服器端之問題以 `console.error` 輸出摘要,不含例外文字.`logDetail: true` 時有例外者改為輸出 `{ kind, reason, reasonCode, status, route, err }`,`err` 為例外本身,權杖已遮罩.
 - 給了 `funLog` 時全部失敗都交給它,主控台不輸出;`detail` 為遮罩後之例外,沒有例外者為 `undefined`.
 - 狀態碼為 4xx 之例外,`detail` 只有 `name`、`message`、`code` 與呼叫位置:hapi 會在這類例外上附加請求之內容(cookie、網址、本體等),故其餘屬性不交出.`genFail` 之 `cause` 不在此限.任何例外之 `data` 為 hapi 之請求物件或回覆物件者(由其可取得整個請求),亦只交出此四項.
-- 逾 `options.timeout.server`、因請求本體之後還有不合語法之內容而回 400,或請求端離開之後,處理函數、`pre` 等路由函數(含 `ext` 與 `failAction`)才拋出之例外另記一筆,`reasonCode` 為 `thrownLate`;已送出之結果不變.`verify` 與 `can` 之函數於這三種情形所拋出者不記錄;`options.validate` 之驗證函數(不含 `failAction`)於回覆已交出後所拋出者不記錄,HTTP/1.1 之請求端離開後所拋出者另記一筆.請求端離開後才逾 `options.timeout.server` 者不是例外,只有 `aborted` 一筆.
+- 逾 `options.timeout.server`、因請求本體之後還有不合語法之內容而回 400,或請求端離開之後,處理函數、`pre` 等路由函數(含 `ext` 與 `failAction`)才拋出之例外另記一筆,`reasonCode` 為 `thrownLate`;已送出之結果不變.`verify`、`can` 與路由自己之 `check` 之函數於這三種情形所拋出者不記錄;`options.validate` 之驗證函數(不含 `failAction`)於回覆已交出後所拋出者不記錄,HTTP/1.1 之請求端離開後所拋出者另記一筆.請求端離開後才逾 `options.timeout.server` 者不是例外,只有 `aborted` 一筆.
 - 關卡之拒絕(如 401)已記錄並交出回覆後,使用端在 `attach` 後註冊之 `onPreResponse` 又拋出例外,或加上不合法之標頭值(限 HTTP/1.1),使其送不出者,另有一筆 `sendFailed`.
 - `opt.verify` 模式下關卡不知道哪些字串是秘密,只以通用樣式遮罩,故 `verify` 與 `cause` 之錯誤文字不應含憑證.
 - `usePublic: true` 與 `external: true` 於 `attach` 時各印出一行警告;給了 `funLog` 時改交給它,引數為 `(警告文字, { reasonCode })`,`reasonCode` 依序為 `noVerification`、`externalOnly`.
@@ -484,6 +602,8 @@ toReply({ kind, status, msg, can, data }) => 純物件
 | `noToken`、`wrongToken` | 沒帶權杖;權杖與 `opt.token` 不符 |
 | `verifyFalse`、`verifyThrew`、`verifyTimeout`、`verifyBadValue` | `verify` 回傳 `false`;拋錯或 reject;逾時;回傳其他值 |
 | `canFalse`、`canThrew`、`canTimeout`、`canBadValue` | `can` 之結果,同上 |
+| `checkFalse`、`checkThrew`、`checkTimeout`、`checkBadValue` | 路由自己之 `check` 之結果,同上 |
+| `checkReply` | 路由自己之 `check` 以 `{ reply }` 回覆 |
 | `badHeaders` | 串流路由之標頭不合(411、413、415) |
 | `gateThrew` | 關卡自己之檢查拋錯 |
 | `thrown`、`thrownLate` | 路由函數拋錯,或由 hapi 拒絕(如 404、413、`validate` 不通過);請求結束後才拋錯 |
@@ -521,6 +641,7 @@ let checkRoutes = async ({ gate, uri, expected }) => {
 ```
 
 - 有 `{ can }` 之路由,另以已登入而沒有該權限者呼叫一次,斷言 403.
+- 宣告 `{ check: 函數 }` 之路由,`expected` 填同一個函數.該函數以 401 以外之狀態碼回覆不通過者,由上列迴圈排除該路由,另斷言其回覆之本體與處理函數未執行.
 - 設有 `allowedHosts` 者,執行此測試時清單須含 `uri` 之主機與各路由之 `vhost`,否則得到之 403 為 `badHost`,不是 401.
 - `selfGuarded` 之路由由註冊它的套件自己測試.外部模式下 `gate` 為 `null` 者是別人之路由,只列入對照而不呼叫.
 - 套件允許不設驗證時,以有設驗證之設定執行.
@@ -529,10 +650,10 @@ let checkRoutes = async ({ gate, uri, expected }) => {
 
 1. WebSocket 與 `server.listener` 上之監聽器不受保護.HTTP 語法錯誤由 Node 直接回 400.請求本體之後還有不合語法之內容者,回 400 而服務照常;請求帶 `connection: close` 而尚未回覆者,以此 400 作為該請求之回覆,為關卡之回覆形狀,`kind` 為 `badRequest`,連線於回覆後關閉;保持連線者,該請求照常回覆.
 2. 使用端自己之 `server.ext` 不受關卡控制:在 `attach` 前註冊之 `onRequest` 或 `onPreAuth` 若自行 `takeover`,會先於關卡回覆;在 `attach` 後註冊之 `onRequest` 以串流回覆,而該串流送到一半出錯或提早關閉者,連線中斷且為 `sendFailed`(交出時已結束者為 500 `badResponse`;請求端自行離開者為 `aborted`,沒有紀錄);`onPreResponse` 拋出之 Boom 以 hapi 之形狀送出,訊息原樣.在 `attach` 前註冊之 `onPreResponse` 以 `takeover` 或拋出 Boom 接手者,先於關卡之出口:關卡不記錄原例外,`resultOf` 之 `kind` 為 `''`、`status` 為實際送出者;以 `takeover` 換成之串流送到一半出錯者,為 `sendFailed`.在 `attach` 後註冊之 `onPreResponse` 晚於關卡之出口:自行換成之回覆不論狀態碼都不算失敗,拋出例外而成為 5xx,或換成之串流送到一半出錯者,為 `sendFailed`;換成之串流於送出之前即出錯者,請求可能沒有回覆,請自行監聽其 `error`.自行以 `raw.res` 回覆而回傳 `h.abandon` 或 `h.close` 者,不論在 `attach` 之前或之後註冊都不算失敗,`status` 為 0;請求端於該函數返回前離開而回覆尚未送完者為 `aborted`(HTTP/1.1 之回覆已全部交給作業系統者視為已送完).返回之後才離開者關卡不再觀察,`kind` 為空字串、沒有紀錄,由使用端自己監聽.`aborted` 之判斷只適用於以 `raw.res` 之 `write`、`end` 送出者,不含 `raw.res.stream.respondWithFile`:以它送檔而請求端中途離開者,`kind` 亦為空字串.伺服器設定 `routes.validate` 內之驗證函數由 hapi 直接執行,拋出非 `Error` 之值或已凍結之例外時,hapi 會使行程出現未處理之 rejection;`server.rules` 與物件形式處理函數之 `defaults` 所給之驗證函數亦同.寫在路由之 `options.validate` 者沒有此問題.
-3. 外部模式只管關卡自己之路由.該伺服器之 404、預檢、其他路由、Host 格式不合之 400、比對路由之前即因語法錯誤而回之 400 都是原樣;只有請求目標不含路徑者不屬任何路由,由關卡回 400.
+3. 外部模式只管關卡自己之路由.該伺服器之 404、預檢、其他路由、Host 格式不合之 400、比對路由之前即因語法錯誤而回之 400 都是原樣;只有請求目標不含路徑者不屬任何路由,由關卡回 400.其 404 於收下整個本體之後才送出;要於收取之前即回覆者,由該伺服器之宿主掛上 `genExtMiss`.
 4. `selfGuarded` 之路由由註冊它的套件自行負責,關卡只查來源.自行處理串流本體之 `selfGuarded` 路由請設 `payload.parse: false`.關卡不監看其回覆之串流:於送出之前即出錯者,請求可能沒有回覆.同一個串流不可經由兩份不同安裝之本套件交出.
 5. 一個伺服器只能有一個自建之關卡;要與其他關卡並存者,作法見〈兩種掛載模式〉所列第 3 種原因.
-6. 同步之 `verify` 或 `can` 執行中無法中斷,時限對其無效.逾時後,非同步者仍會在背景跑完.
+6. 同步之 `verify`、`can` 或路由自己之 `check` 執行中無法中斷,時限對其無效.逾時後,非同步者仍會在背景跑完.
 7. 永不完成之處理函數須由路由之 `options.timeout.server` 結束;關卡不另設時限.HTTP/2 之處理函數開始讀取本體後永不完成者,回覆照常送出,`response` 事件則可能不觸發(沒有關卡之 hapi 亦同).
 8. multipart 至多 1000 項(hapi 預設);JSON 之元素數只受 `maxBytes` 間接限制.
 9. 不驗證之服務(`usePublic`)仍會解析到 `maxBytes` 為止.
@@ -550,6 +671,14 @@ let checkRoutes = async ({ gate, uri, expected }) => {
 21. `method` 為 `'GET'` 或 `'*'` 之路由收到帶本體之 `GET`、`HEAD` 時,hapi 不讀取也不丟棄該本體,故不受本體時限約束:沒有人讀取者照常回覆;由使用端自行讀取 `req.raw.req` 者,請求端停住時由 `options.timeout.server` 結束(兩種協定皆為 503 `unavailable`).沒有設定者,HTTP/1.1 由 Node 監聽器之 `requestTimeout` 結束(預設 5 分鐘,回 400);HTTP/2 沒有預設之時限,`options.timeout.socket` 對它亦不起作用,須設定 `options.timeout.server` 或監聽器自己之 `setTimeout`(計算整條連線之閒置時間,同一連線上有其他請求在收送時不會到期).HTTP/2 之 `HEAD` 不同:`options.timeout.server` 只送出 503,串流與 `response` 事件要到請求端關閉才結束,須由監聽器之 `setTimeout` 結束;本體未收完而沒有人讀取者亦同,回覆照常送出而串流仍留著(沒有關卡之 hapi 亦同).
 
 ## Breaking changes
+
+晚於 1.0.8 之版本:
+
+| 情況 | 改前 | 改後 | 使用端該怎麼改 |
+|---|---|---|---|
+| `@hapi/hapi` 之版本 | 21 | 21.4.15 以上之 21 版 | 升級 `@hapi/hapi`.接收本體途中出錯之處置改由 hapi 負責 |
+| 寫錯 `gate` 時 `gate.route` 與 `gate.check` 之訊息 | `must be 'public', 'login' or { can: a non-empty string }` | `must be 'public', 'login', { can: a non-empty string } or { check: a function }` | 比對整句者改寫該句 |
+| `gate.table()` 與 `resultOf` 之 `gate` | 沒有 `{ check }` | 宣告 `{ check }` 之路由為 `{ check: 函數 }` | 沒有用此宣告者不必改.逐條列舉 `gate` 之值者補上此種 |
 
 晚於 1.0.5 之版本:
 
@@ -572,6 +701,7 @@ let checkRoutes = async ({ gate, uri, expected }) => {
 
 ## 版本說明
 
+- 晚於 1.0.8:行為之改變見〈Breaking changes〉;路由之 `gate` 可宣告 `{ check: 函數 }`;新增可單獨使用之 `genExtMiss`、`isNoPath`、`holdStream`.
 - 晚於 1.0.5:行為之改變見〈Breaking changes〉;新增 `gate.check`、`gate.log`、`opt.nameExternal`、`opt.nameSelfGuarded` 與紀錄之 `reasonCode`;`allowedOrigins` 可列自訂協定之來源;逐條呼叫 `gate.route` 時關卡不再每次走訪既有之全部路由;〈失敗表〉補上不理會失敗之設定.
 - 1.0.5:行為之改變見〈Breaking changes〉;〈路由之宣告〉〈兩種掛載模式〉〈其餘成員〉〈失敗表〉〈界限〉第 1 點之說明改為與實際之狀態碼相符.
 - 1.0.2:請求本體之後還有不合語法之內容者,回 400 而服務照常;例外之 `connection` 標頭恰為 `close` 者,回覆保留之(限 HTTP/1.1);處理函數、`pre` 等所給之物件連是否為串流都無法判斷者(讀取其 `pipe` 或 `then` 即拋錯),回 500 而 `kind` 為 `handlerError`;本體時限到期而已中斷連線之請求恆只記 `bodyTimeout` 一筆,`resultOf` 亦同;在 `attach` 後註冊之 `onRequest` 以串流回覆,而該串流送到一半出錯或提早關閉者,為 `sendFailed`;`verify`、`can` 回傳之 Promise 自帶 `Symbol.toStringTag` 者照常等候.

@@ -8,9 +8,8 @@ import genReply from './_genReply.mjs'
 import genReport from './_genReport.mjs'
 import genStateOf from './_genStateOf.mjs'
 import hasOuterExt from './_hasOuterExt.mjs'
-import holdBody from './_holdBody.mjs'
 import isKind from './_isKind.mjs'
-import isNoPath from './_isNoPath.mjs'
+import isNoPath from './isNoPath.mjs'
 import isSpecial from './_isSpecial.mjs'
 import judgeSource from './_judgeSource.mjs'
 import keepClose from './_keepClose.mjs'
@@ -128,14 +127,7 @@ function genGate(opt, limits) {
             return h.continue
         })
         srv.ext('onPreAuth', (req, h) => {
-            let gate = gateOf(req.route)
-            if (gate === null) {
-                return deny(req, h, 'undeclared', { reasonCode: 'undeclared', byServer: true })
-            }
-            if (gate === 'selfGuarded') { //關卡之路由於放行時處理, 見_genGuard
-                holdBody(req)
-            }
-            return h.continue
+            return gateOf(req.route) === null ? deny(req, h, 'undeclared', { reasonCode: 'undeclared', byServer: true }) : h.continue
         })
         srv.ext('onPreResponse', (req, h) => {
             //關卡之路由由路由層之出口處理; selfGuarded之錯誤由註冊它的套件負責

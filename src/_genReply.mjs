@@ -1,26 +1,11 @@
-import isPlainObj from 'wsemi/src/isPlainObj.mjs'
-import pm2resolve from 'wsemi/src/pm2resolve.mjs'
 import isSpecial from './_isSpecial.mjs'
 import judgeSource from './_judgeSource.mjs'
 import { afterSteps } from './_keepReply.mjs'
+import toJsonText from './_toJsonText.mjs'
 
 
 //NO_ERROR, HTTP/2正常關閉串流之代碼(RFC 9113第7節)
 let NO_ERROR = 0
-
-
-//toText, 序列化為JSON文字; 不是純物件或無法序列化者拋錯
-let toText = (v) => {
-    if (!isPlainObj(v)) {
-        pm2resolve(async () => v)() //回傳Promise者不採用, 其reject不可成為未處理之rejection; 經async函數交回者, 改了型別標籤之Promise亦收得到
-        throw new Error('must be a plain object')
-    }
-    let text = JSON.stringify(v)
-    if (text === undefined) {
-        throw new Error('must be serializable to JSON')
-    }
-    return text
-}
 
 
 /**
@@ -32,7 +17,7 @@ let toText = (v) => {
  * @param {Function} ctx.stateOf 輸入取得請求狀態之函數
  * @param {Function} ctx.report 輸入紀錄函數
  * @param {Function} ctx.isOwn 輸入判斷請求是否落在gate.route所註冊之路由之函數
- * @returns {Function} 回傳函數(req, h, fail, headers) => hapi之回覆物件; fail為{ kind, status, msg, can, data }, headers為要附加之標頭物件
+ * @returns {Function} 回傳函數(req, h, fail, headers) => hapi之回覆物件; fail為{ kind, status, msg, can, data, text }, text為已序列化之本體(路由之檢查函數所給者, 不經opt.toReply), headers為要附加之標頭物件
  */
 function genReply({ cfg, policy, stateOf, report, isOwn }) {
 
@@ -41,18 +26,18 @@ function genReply({ cfg, policy, stateOf, report, isOwn }) {
         let base = { err: msg, code: kind }
         if (cfg.toReply !== null) {
             try {
-                return toText(cfg.toReply({ kind, status, msg, can, data }))
+                return toJsonText(cfg.toReply({ kind, status, msg, can, data }))
             }
             catch (err) {
                 report(req, { kind, status, reasonCode: 'toReplyFailed', err, byServer: true })
             }
         }
         try {
-            return toText(Object.keys(data).length > 0 ? { ...base, data } : base)
+            return toJsonText(Object.keys(data).length > 0 ? { ...base, data } : base)
         }
         catch (err) {
             report(req, { kind, status, reasonCode: 'dataNotSerializable', err, byServer: true })
-            return toText(base)
+            return toJsonText(base)
         }
     }
 
@@ -103,7 +88,7 @@ function genReply({ cfg, policy, stateOf, report, isOwn }) {
 
     return (req, h, fail, headers = {}) => {
         stateOf(req).kind = fail.kind
-        let res = h.response(genText(req, fail)).code(fail.status).type('application/json')
+        let res = h.response(fail.text ?? genText(req, fail)).code(fail.status).type('application/json')
         for (let [k, v] of Object.entries(headers)) {
             res.header(k, v)
         }

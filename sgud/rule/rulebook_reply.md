@@ -4,7 +4,7 @@
 
 ## R5 唯一之失敗出口(D5)
 
-- 規則:失敗之本體只由 `src/_genReply.mjs` 產生;關卡自己之拒絕一律經 `deny`,例外一律經 `replyError`.固定訊息只在 `src/_failKinds.mjs`;只有 `clientError` 用 Node 之標準文字.例外之文字、標頭與本體不送出(標頭只留 `retry-after`、`allow`).
+- 規則:失敗之本體只由 `src/_genReply.mjs` 產生(路由之 `gate.check` 所給之 `{ reply }` 於 R2 讀取後,亦經此送出);關卡自己之拒絕一律經 `deny`,例外一律經 `replyError`.固定訊息只在 `src/_failKinds.mjs`;只有 `clientError` 用 Node 之標準文字.例外之文字、標頭與本體不送出(標頭只留 `retry-after`、`allow`).
 - 規則:例外之 `connection` 標頭恰為 `close` 者,HTTP/1.1 之回覆保留之,使連線隨回覆關閉;HTTP/2 不帶.只在 `src/_keepClose.mjs` 處理,站點 2 處:`replyError` 與自建模式之 `onPreResponse` 交出 `released` 時.盤點:`git grep --untracked -nE "keepClose\(" -- src`(定義 1,呼叫 2).
 - 失敗之回覆產生後才發生之事不改寫已送出之內容:請求已結束(`_isOver`)而使用端函數才拋錯者,由 `reportLate` 只記錄;`stopError` 此時回傳空回覆,hapi 不會送出.本體收完後請求端才離開者,hapi 不執行 `onPreResponse`,故 `stopError` 另看 `req.active()`.
 - 出口之後之結果由 `lateKind` 依序判定,順序不可更動:串流出錯(`broken`)恆為 `sendFailed`;其次為請求端離開(`isLeft`,`disconnectStatusCode` 可設為 500 以上,只看狀態碼會與送出失敗混淆);最後才是其他送出失敗.
@@ -22,7 +22,7 @@
 - 是否已換掉,比對目前回覆之 `source` 是不是本串流,不可比對回覆物件:使用端可把同一串流重新包裝成新回覆,此時仍由它送出,出錯或提早關閉仍須中斷.是否送本體亦取目前回覆之狀態碼:重新包裝者可改為 204、304.
 - 預檢之路徑無法解碼者由 `_isBadPreflight` 判斷而回 `badRequest`:須確實解碼失敗,不可只憑狀態碼,否則使用端擴充點之錯誤會被當成請求端之錯誤.
 - 被關卡拒絕之來源不得得到 CORS 標頭:自建模式之失敗回覆,路由不是 `gate.route` 所註冊者,於 `_genReply` 把 `req.info.cors` 設為不相符,使伺服器層之 `routes.cors` 不起作用.
-- 盤點:`git grep --untracked -nE "h\.response\(|\.takeover\(" -- src`(6 列:`_genReply` 2 列,`_genOutlet` 之 `deny` 與 `stopError` 各 1 列,`_genGuard` 之 `stopOver` 2 列);`git grep --untracked -nE "[^a-zA-Z]deny\(" -- src`(13 處).
+- 盤點:`git grep --untracked -nE "h\.response\(|\.takeover\(" -- "src/_*"`(6 列:`_genReply` 2 列,`_genOutlet` 之 `deny` 與 `stopError` 各 1 列,`_genGuard` 之 `stopOver` 2 列;`genExtMiss` 不經關卡,見 R19);`git grep --untracked -nE "[^a-zA-Z]deny\(" -- src`(13 處).
 - 測試:`api-handler`、`api-reply`、`api-body`〈failures of the body…〉;各案以標記字串斷言例外文字不出現於回覆與預設紀錄;離開與換掉回覆之各種組合見 `api-log`〈a client that leaves while the handler runs〉〈an own onPreResponse that answers by itself and returns h.abandon or h.close〉、`api-reply`〈failures after the reply is made〉;標頭送出後以 4xx 之 Boom 出錯者見 `api-reply`〈streams〉;比對路由之前以串流回覆者見 `api-early`〈a stream given as the reply by an own onRequest registered after attach〉;本體時限到期後才到出口者見 `api-body`(reached while an own onPreResponse is still running);失敗回覆送完後才得到例外者見 `api-body`(the limit of the body reached while a failure is being sent).
 
 ## R7 訊息固定,不含輸入值(V20)
@@ -33,7 +33,8 @@
 - `_toSafeError` 讀取 `message` 只供紀錄(R11),不送出.
 - 啟動檢查之訊息以 `attach:` 起首,並寫明設定所屬之函數(`opt.selfGuarded` 與 `opt.external` 屬 `gate.attach`):它於 `server.start()` 時才拋出,只寫鍵名者找不到要改哪裡.
 - `attach` 與啟動檢查之訊息所列之選項名稱可由 `opt.nameExternal`、`opt.nameSelfGuarded` 換成包裝套件自己之名稱(`_genGate` 之 `toNames`):只置換程式常數之部分,路由名稱於置換之後才接上;未給者逐字不變.`opt.nameVerify` 只用於 `usePublic` 之訊息,作法不變.
-- 盤點:`git grep --untracked -nE "err\.message" -- src`(3 處,即上列三者).
+- `genExtMiss` 轉送 `err.message` 者亦為包選項讀取器之固定訊息.
+- 盤點:`git grep --untracked -nE "err\.message" -- src`(4 處,即上列四者).
 - 測試:`unit-options`〈strict keys〉、`api-routes`〈declarations〉.
 
 ## R11 紀錄只經 report,摘要不含請求內容
@@ -58,7 +59,7 @@
 - 規則:`_isOver` 含 `isLate`.
 - 規則:關卡之拒絕與已交出之回覆只取其一,紀錄只有一筆:自建模式之 `onRequest` 遇 `req.response` 不為 `null` 即返回;`deny` 以 `isLate` 判斷;自建模式之 `onPreResponse` 遇已拒絕者交出該拒絕(`released`).
 - 規則:是否於比對路由之前即已交出(`isEarly`),於交出回覆之當下判定,不可於其後以 `req.route` 推斷.成立者由自建模式之伺服器層出口處理;不成立者依其路由處理:關卡之路由由路由層之出口處理,`selfGuarded` 之回覆與紀錄由註冊它的套件決定,使用端自己之 `onPreResponse` 照常執行.
-- 使用之 hapi 非公開者只有下列六項,不得再增加.**hapi 升版時須複查**:於套件根執行 `grep -nE "_lifecycle\(|_reply\(|_setResponse\(|_isReplied|_error\b|'_special'" node_modules/@hapi/hapi/lib/*.js`(現行依據為 `@hapi/hapi` 21.4.14),並確認 `_setResponse` 於 `info.completed` 大於 0 時仍只釋放所給之回覆;另跑 `api-early`,其〈what is used of hapi〉於成員改名、移除或 `src` 多用一個時失敗.
+- 使用之 hapi 非公開者只有下列六項,不得再增加.**hapi 升版時須複查**:於套件根執行 `grep -nE "_lifecycle\(|_reply\(|_setResponse\(|_isReplied|_error\b|'_special'" node_modules/@hapi/hapi/lib/*.js`(現行依據為 `@hapi/hapi` 21.4.15),並確認 `_setResponse` 於 `info.completed` 大於 0 時仍只釋放所給之回覆;另跑 `api-early`,其〈what is used of hapi〉於成員改名、移除或 `src` 多用一個時失敗.
   - 請求物件之 `_lifecycle`、`_reply`、`_setResponse`、`_isReplied`:只在 `_keepReply`,沒有前三者時不作用.
   - 回覆物件之 `_error`:只在 `_genOutlet`(R5 之 `isThrown`).
   - 特殊路由之 `method` 值 `'_special'`:只在 `_isSpecial`.
@@ -69,12 +70,13 @@
 
 ## R18 作為回覆之串流恆有 error 之監聽
 
-- 規則:由 hapi 讀完本體之路由,接收本體之各串流(含解壓者)自接上起即有 `error` 之監聽,只在 `src/_holdBody.mjs` 掛上.只用 Node 串流之公開介面(包裝原始請求之 `pipe`),於 hapi 讀本體之前呼叫:關卡之路由於放行時(`_genGuard`),`selfGuarded` 之路由於自建模式之 `onPreAuth`(`_genGate`).
+- 規則:由 hapi 讀完本體之路由,接收本體之各串流(解壓、multipart 之各部分、存檔)之 `error` 由 hapi 自己監聽,本套件不另加:監聽於其相依之 `@hapi/subtext` 內,故 `@hapi/hapi` 須為 21.4.15 以上之 21 版(README〈Installation〉).**hapi 升版時須複查**:於套件根執行 `grep -nE "\.on\('error'" node_modules/@hapi/subtext/lib/index.js`(解壓、各部分、存檔之計數與寫入各有 1 處),並跑 `api-early`〈a body that is damaged while it is being received〉.
 - 規則:使用端函數所給之串流(回傳值、以串流為內容之回覆、各擴充點以 `takeover` 交出者)自取得起即有 `error` 之監聽,只在 `src/_holdStream.mjs` 掛上,同一串流只掛一次.站點 3 處:路由之函數於 `_guardRouteFun`(含 `pre` 之值),其餘於 `_keepReply` 之 `_setResponse` 與 `_reply`.
-- 規則:交給 hapi 作為回覆之串流,交給各監聽之 `error` 值另先經 `_toHapiError`(改寫該串流之 `emit`,同一串流只改寫一次),只在 `_keepReply` 之兩處(`holdStream` 之第二個參數).`_guardRouteFun` 只掛監聽:`pre` 之值等由使用端函數自行讀取者不是回覆,其例外須為原物件,與沒有關卡時相同.
+- 規則:供沒有掛關卡之伺服器使用之 `src/holdStream.mjs` 為同一份,另開啟 `isReplay`:於 hapi 取用前即已出錯或關閉者,取用後再發出一次該事件,使 hapi 結束該請求.關卡之路由不開啟:由出口判為 `badResponse` 而回 500,較中斷連線明確.
+- 規則:交給 hapi 作為回覆之串流,交給各監聽之 `error` 值另先經 `_toHapiError`(改寫該串流之 `emit`,同一串流只改寫一次),只在 `_keepReply` 之兩處與公開之 `holdStream`(第二個參數).`_guardRouteFun` 只掛監聽:`pre` 之值等由使用端函數自行讀取者不是回覆,其例外須為原物件,與沒有關卡時相同.
 - 規則:`error` 發生時除本套件之監聽外沒有其他監聽者(含只執行一次者),由本套件銷毀該串流,使出口得以判為 `badResponse`;銷毀時所拋之例外不理會.有其他監聽者時不銷毀,由該監聽者處置.
 - 規則:每個串流只掛一個監聽,為最先執行者:其他監聽可能於執行時自行移除(只執行一次者,與在其內 `off` 者),故須於最先判斷有沒有其他監聽.該串流之 `listenerCount('error')` 不計入本套件之監聽(`hideLook`):Node 之 `pipe` 於其監聽移除自己後,以監聽數為 0 判斷沒有其他人處置而自行銷毀串流.
 - 規則:中斷與紀錄仍由 `_genOutlet` 之 `watchStream` 負責(R5),紀錄之例外取串流之 `errored`.
 - 刻意不套:串流路由與 `GET`、`HEAD` 之本體,其接收者為使用端自己之串流,`error` 須由使用端得知;`selfGuarded` 之路由自行以 `output: 'stream'` 接收本體者,由註冊它的套件負責(README〈界限〉第 4 點);外部模式之其他路由,以及使用端自己之 `onRequest` 自行回覆而不經關卡者(在 `attach` 前註冊者,與外部模式),維持 hapi 原本之行為.
-- 盤點:`git grep --untracked -nE "holdBody\(" -- src`(定義 1,呼叫 2);`git grep --untracked -nE "holdStream\(" -- src`(定義 1,呼叫 3).
-- 測試:`api-early`〈the streams that receive the body〉〈streams given by the steps〉、`api-reply`〈streams〉(各種 `error` 之值;由處理函數自行讀取者;〈a stream whose error is passed on by emit before the reply is sent〉).
+- 盤點:`git grep --untracked -nE "holdStream\(" -- "src/_*"`(定義 1,呼叫 3);`git grep --untracked -nE "[^a-zA-Z]hold\(" -- src`(1 處,在公開之 `holdStream`).
+- 測試:`api-early`〈the streams that receive the body〉〈a body that is damaged while it is being received〉〈streams given by the steps〉、`api-holdStream`、`api-reply`〈streams〉(各種 `error` 之值;由處理函數自行讀取者;〈a stream whose error is passed on by emit before the reply is sent〉).
