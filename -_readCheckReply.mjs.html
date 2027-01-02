@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>_readCheckReply.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#askCheck">askCheck</a></li><li><a href="global.html#bodyLimits">bodyLimits</a></li><li><a href="global.html#buildRoute">buildRoute</a></li><li><a href="global.html#countHeader">countHeader</a></li><li><a href="global.html#createServGate">createServGate</a></li><li><a href="global.html#failKinds">failKinds</a></li><li><a href="global.html#failOfStatus">failOfStatus</a></li><li><a href="global.html#genBodyTimer">genBodyTimer</a></li><li><a href="global.html#genExtMiss">genExtMiss</a></li><li><a href="global.html#genFailMaker">genFailMaker</a></li><li><a href="global.html#genGate">genGate</a></li><li><a href="global.html#genGuard">genGuard</a></li><li><a href="global.html#genOutlet">genOutlet</a></li><li><a href="global.html#genReply">genReply</a></li><li><a href="global.html#genReport">genReport</a></li><li><a href="global.html#genStateOf">genStateOf</a></li><li><a href="global.html#guardInputFun">guardInputFun</a></li><li><a href="global.html#guardRouteFun">guardRouteFun</a></li><li><a href="global.html#hasOuterExt">hasOuterExt</a></li><li><a href="global.html#hasUnknownKey">hasUnknownKey</a></li><li><a href="global.html#holdStream">holdStream</a></li><li><a href="global.html#isAppOrigin">isAppOrigin</a></li><li><a href="global.html#isBadPreflight">isBadPreflight</a></li><li><a href="global.html#isHostRefused">isHostRefused</a></li><li><a href="global.html#isKind">isKind</a></li><li><a href="global.html#isNoPath">isNoPath</a></li><li><a href="global.html#isOrigin">isOrigin</a></li><li><a href="global.html#isOtherTarget">isOtherTarget</a></li><li><a href="global.html#isOver">isOver</a></li><li><a href="global.html#isSpecial">isSpecial</a></li><li><a href="global.html#judgeSource">judgeSource</a></li><li><a href="global.html#judgeStreamBody">judgeStreamBody</a></li><li><a href="global.html#keepClose">keepClose</a></li><li><a href="global.html#keepReply">keepReply</a></li><li><a href="global.html#nameRoute">nameRoute</a></li><li><a href="global.html#normHost">normHost</a></li><li><a href="global.html#parseHost">parseHost</a></li><li><a href="global.html#pickHeaders">pickHeaders</a></li><li><a href="global.html#readAttachArgs">readAttachArgs</a></li><li><a href="global.html#readBoom">readBoom</a></li><li><a href="global.html#readCheckReply">readCheckReply</a></li><li><a href="global.html#readGateOpt">readGateOpt</a></li><li><a href="global.html#readRouteDefs">readRouteDefs</a></li><li><a href="global.html#readToken">readToken</a></li><li><a href="global.html#textVhost">textVhost</a></li><li><a href="global.html#toHapiError">toHapiError</a></li><li><a href="global.html#toJsonText">toJsonText</a></li><li><a href="global.html#toSafeError">toSafeError</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">_readCheckReply.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import isPlainObj from 'wsemi/src/isPlainObj.mjs'
+import hasUnknownKey from './_hasUnknownKey.mjs'
+import pickHeaders from './_pickHeaders.mjs'
+import toJsonText from './_toJsonText.mjs'
+
+
+//isStatus, 可用之狀態碼: 失敗之400至599, 與200(既定回覆形狀以本體表示失敗者)
+let isStatus = (v) => {
+    return Number.isInteger(v) &amp;&amp; (v === 200 || (v >= 400 &amp;&amp; v &lt;= 599))
+}
+
+
+/**
+ * 讀取路由之檢查函數({ check })所回傳之{ reply }
+ *
+ * 各鍵只讀一次, 本體於此即序列化, 故其後之改寫不影響回覆. 可用之範圍同關卡既有之拒絕回覆: 本體為純物件(JSON), 標頭只有retry-after與allow
+ *
+ * @param {*} v 輸入檢查函數之結果
+ * @returns {Object|null} 回傳物件{ status, text, headers }: text為本體之JSON文字; 不合規定者(含有其他鍵、讀取即拋錯、無法序列化)為null
+ */
+function readCheckReply(v) {
+    try {
+        if (!isPlainObj(v) || hasUnknownKey(v, ['reply'])) {
+            return null
+        }
+        let { reply } = v
+        if (!isPlainObj(reply) || hasUnknownKey(reply, ['status', 'body', 'headers'])) {
+            return null
+        }
+        let { status = 401, body, headers = {} } = reply
+        if (!isStatus(status) || !isPlainObj(headers)) {
+            return null
+        }
+        let kept = pickHeaders(headers)
+        if (Object.keys(kept).length !== Object.keys(headers).length) {
+            return null
+        }
+        return { status, text: toJsonText(body), headers: kept }
+    }
+    catch (err) {
+        return null
+    }
+}
+
+
+export default readCheckReply
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Jan 02 2027 23:32:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>

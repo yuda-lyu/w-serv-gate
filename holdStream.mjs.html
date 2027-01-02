@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    
+    <meta charset="utf-8">
+    <title>holdStream.mjs - Documentation</title>
+    
+    
+    <script src="scripts/prettify/prettify.js"></script>
+    <script src="scripts/prettify/lang-css.js"></script>
+    <!--[if lt IE 9]>
+      <script src="//html5shiv.googlecode.com/svn/trunk/html5.js"></script>
+    <![endif]-->
+    <link type="text/css" rel="stylesheet" href="styles/prettify.css">
+    <link type="text/css" rel="stylesheet" href="styles/jsdoc.css">
+    <script src="scripts/nav.js" defer></script>
+    
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+</head>
+<body>
+
+<input type="checkbox" id="nav-trigger" class="nav-trigger" />
+<label for="nav-trigger" class="navicon-button x">
+  <div class="navicon"></div>
+</label>
+
+<label for="nav-trigger" class="overlay"></label>
+
+<nav >
+    
+    
+    <h2><a href="index.html">Home</a></h2><h3>Global</h3><ul><li><a href="global.html#askCheck">askCheck</a></li><li><a href="global.html#bodyLimits">bodyLimits</a></li><li><a href="global.html#buildRoute">buildRoute</a></li><li><a href="global.html#countHeader">countHeader</a></li><li><a href="global.html#createServGate">createServGate</a></li><li><a href="global.html#failKinds">failKinds</a></li><li><a href="global.html#failOfStatus">failOfStatus</a></li><li><a href="global.html#genBodyTimer">genBodyTimer</a></li><li><a href="global.html#genExtMiss">genExtMiss</a></li><li><a href="global.html#genFailMaker">genFailMaker</a></li><li><a href="global.html#genGate">genGate</a></li><li><a href="global.html#genGuard">genGuard</a></li><li><a href="global.html#genOutlet">genOutlet</a></li><li><a href="global.html#genReply">genReply</a></li><li><a href="global.html#genReport">genReport</a></li><li><a href="global.html#genStateOf">genStateOf</a></li><li><a href="global.html#guardInputFun">guardInputFun</a></li><li><a href="global.html#guardRouteFun">guardRouteFun</a></li><li><a href="global.html#hasOuterExt">hasOuterExt</a></li><li><a href="global.html#hasUnknownKey">hasUnknownKey</a></li><li><a href="global.html#holdStream">holdStream</a></li><li><a href="global.html#isAppOrigin">isAppOrigin</a></li><li><a href="global.html#isBadPreflight">isBadPreflight</a></li><li><a href="global.html#isHostRefused">isHostRefused</a></li><li><a href="global.html#isKind">isKind</a></li><li><a href="global.html#isNoPath">isNoPath</a></li><li><a href="global.html#isOrigin">isOrigin</a></li><li><a href="global.html#isOtherTarget">isOtherTarget</a></li><li><a href="global.html#isOver">isOver</a></li><li><a href="global.html#isSpecial">isSpecial</a></li><li><a href="global.html#judgeSource">judgeSource</a></li><li><a href="global.html#judgeStreamBody">judgeStreamBody</a></li><li><a href="global.html#keepClose">keepClose</a></li><li><a href="global.html#keepReply">keepReply</a></li><li><a href="global.html#nameRoute">nameRoute</a></li><li><a href="global.html#normHost">normHost</a></li><li><a href="global.html#parseHost">parseHost</a></li><li><a href="global.html#pickHeaders">pickHeaders</a></li><li><a href="global.html#readAttachArgs">readAttachArgs</a></li><li><a href="global.html#readBoom">readBoom</a></li><li><a href="global.html#readCheckReply">readCheckReply</a></li><li><a href="global.html#readGateOpt">readGateOpt</a></li><li><a href="global.html#readRouteDefs">readRouteDefs</a></li><li><a href="global.html#readToken">readToken</a></li><li><a href="global.html#textVhost">textVhost</a></li><li><a href="global.html#toHapiError">toHapiError</a></li><li><a href="global.html#toJsonText">toJsonText</a></li><li><a href="global.html#toSafeError">toSafeError</a></li></ul>
+    
+</nav>
+
+<div id="main">
+    
+    <h1 class="page-title">holdStream.mjs</h1>
+    
+
+    
+
+
+
+    
+    <section>
+        <article>
+            <pre class="prettyprint source linenums"><code>import hold from './_holdStream.mjs'
+
+
+/**
+ * 使處理函數所回傳之串流出錯時, 服務照常且該請求得以結束
+ *
+ * 供沒有掛關卡之hapi伺服器使用: 須於取得處理函數之結果時即呼叫, 之後照常把該結果交給hapi. 由gate.route註冊之路由已由關卡處置(出錯於送出之前者回500), 不必呼叫
+ *
+ * 呼叫之後:
+ * 串流恆有error之監聽, 出錯時不會成為沒有人處理之error事件而使行程結束; 出錯而沒有其他監聽者時, 另銷毀該串流
+ * 於hapi取用之前即已出錯或關閉者, 於取用後再發出一次該事件, 使hapi結束該請求: 出錯者中斷連線, 沒有例外而關閉者結束回覆. 使用端自己掛於該串流之監聽因此會再收到一次
+ * hapi不能處理之例外(如已凍結者)改為新建之例外, 其data為原值
+ *
+ * 只處置所給之串流本身: 以原串流.pipe(轉換串流)取得而回傳轉換串流者, 原串流之出錯須由使用端處置(如以node:stream之pipeline相接)
+ *
+ * Unit Test: {@link https://github.com/yuda-lyu/w-serv-gate/blob/master/test/api-holdStream.test.mjs Github}
+ * @param {*} res 輸入處理函數之回傳值: 串流, 或以串流為內容之hapi回覆物件(h.response(串流)); 其他任何值不處置, 亦不拋錯
+ * @returns {Boolean} 回傳res是否為串流或以串流為內容布林值
+ * @example
+ *
+ * import fs from 'fs'
+ * import Hapi from '@hapi/hapi'
+ * import holdStream from 'w-serv-gate/src/holdStream.mjs'
+ *
+ * let server = Hapi.server({ port: 8080, host: '127.0.0.1' })
+ * server.route({
+ *     method: 'GET',
+ *     path: '/file',
+ *     handler: () => {
+ *         let r = fs.createReadStream('./data.bin') //不存在或讀到一半出錯者, 服務照常
+ *         holdStream(r)
+ *         return r
+ *     },
+ * })
+ *
+ * await server.start()
+ *
+ */
+function holdStream(res) {
+    return hold(res, true, true)
+}
+
+
+export default holdStream
+</code></pre>
+        </article>
+    </section>
+
+
+
+
+    
+    
+</div>
+
+<br class="clear">
+
+<footer>
+    Documentation generated by <a href="https://github.com/jsdoc3/jsdoc">JSDoc 4.0.5</a> on Sat Jan 02 2027 23:32:11 GMT+0800 (台北標準時間) using the <a href="https://github.com/clenemt/docdash">docdash</a> theme.
+</footer>
+
+<script>prettyPrint();</script>
+<script src="scripts/polyfill.js"></script>
+<script src="scripts/linenumber.js"></script>
+
+
+
+</body>
+</html>
